@@ -6,12 +6,15 @@ const LINKS = {
 
   // Download
   REQUESTLY_DOWNLOAD_PAGE: getLinkWithMetadata("https://requestly.com/downloads"),
+  // Pricing page
+  REQUESTLY_PRICING_PAGE: "https://requestly.com/pricing",
+  // Docs
   REQUESTLY_DOCS: "https://docs.requestly.com/",
-  //Docs - Using Rules
+  // Docs - Using Rules
   REQUESTLY_DOCS_USING_RULES: "https://docs.requestly.com/general/http-rules/overview/",
-  //Docs -Sharing Rules
+  // Docs -Sharing Rules
   REQUESTLY_DOCS_SHARING_RULES: "https://docs.requestly.com/general/http-rules/sharing",
-  //Docs - File Service
+  // Docs - File Service
   REQUESTLY_DOCS_FILES_SERVICE: "https://docs.requestly.com/general/mock-server/overview",
 
   // Docs - Premium Subscription
@@ -67,15 +70,26 @@ const LINKS = {
   REQUESTLY_RESPONSE_RULE_DOCS: "https://docs.requestly.com/general/http-rules/rule-types/modify-request-body",
   REQUESTLY_SCRIPT_RULE_DOCS: "https://docs.requestly.com/general/http-rules/rule-types/insert-scripts",
   REQUESTLY_USERAGENT_RULE_DOCS: "https://docs.requestly.com/general/http-rules/rule-types/modify-user-agents",
+  REQUESTLY_RUNTIME_VARIABLES_DOCS:
+    "https://docs.requestly.com/general/api-client/environments-and-variables/runtime-variables",
 
   REQUESTLY_HEADERS_RULE_FAQ_LINK:
     "https://docs.requestly.com/general/http-rules-(modify-traffic)/rule-types/modify-headers#faqs",
 
   REQUESTLY_NETWORK_INSPECTOR_DOCS:
-    "https://docs.requestly.com/guides/inspect-traffic-and-apply-modifications-from-chrome-devtools-using-requestly",
+    "https://docs.requestly.com/general/http-interceptor/browser-extension/browser-interception",
 
   /** API Client docs */
   REQUESTLY_API_CLIENT_DOCS: "https://docs.requestly.com/general/api-client/overview",
+
+  /** API Client Import docs */
+  REQUESTLY_API_CLIENT_IMPORT_POSTMAN_DOCS:
+    "https://docs.requestly.com/general/api-client/import-export/import-from-postman",
+  REQUESTLY_API_CLIENT_IMPORT_OPENAPI_DOCS:
+    "https://docs.requestly.com/general/api-client/import-export/import-openapi-spec",
+  REQUESTLY_API_CLIENT_IMPORT_COLLECTIONS_DOCS:
+    "https://docs.requestly.com/general/api-client/import-export/import-export-api-collections",
+  REQUESTLY_API_CLIENT_IMPORT_CURL_DOCS: "https://docs.requestly.com/general/api-client/import-export/import-from-curl",
 
   /** LANDING PAGES **/
 
@@ -127,6 +141,7 @@ const LINKS = {
 
   /** TUTORIALS */
   YOUTUBE_TUTORIALS: "https://rqst.ly/http-rules-yt-tutorials",
+  YOUTUBE_API_CLIENT_TUTORIALS: "https://rqst.ly/tutorials",
 
   TUTORIALS: {
     REDIRECT_RULE: "https://rqst.ly/redirect-rule-yt",
@@ -142,6 +157,7 @@ const LINKS = {
     LINUX: "https://bit.ly/rq-linux",
   },
 
+  CHANGELOG: "https://rqst.ly/change-logs",
   PRODUCTLIFT_CHANGELOG: "https://requestly.productlift.dev/",
 
   ACCELERATOR_PROGRAM_FORM_LINK: "https://app.formbricks.com/s/cm1ewcpkt0000djs29ct7rpy2",
@@ -170,6 +186,10 @@ const LINKS = {
 
   NOTION_PAGE_FOR_PROMOTION:
     "https://requestly.notion.site/Help-Us-Grow-Requestly-Get-4-Months-Free-25cd193f3c998015ad1dfab733e8cfd2?source=copy_link",
+
+  AI_DOC_LINK: "https://www.browserstack.com/support/faq/browserstack-ai",
+
+  REQUESTLY_SECRETS_DOCS: "https://docs.requestly.com",
 };
 
 export default LINKS;

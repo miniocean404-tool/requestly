@@ -1,18 +1,27 @@
-import React from "react";
+import type React from "react";
+import type { EnvironmentVariables } from "backend/environment/types";
+import type { ApiClientVariables } from "features/apiClient/slices/entities/api-client-variables";
 import { VariablesList } from "../../VariablesList/VariablesList";
 
-interface RuntimeVariableProps {
+interface RuntimeVariablesListProps {
+  variablesData: EnvironmentVariables;
+  variables: ApiClientVariables<any, any>;
   searchValue: string;
-  onVariablesChange: (variables: any[]) => void;
-  variables: any[];
+  onSearchValueChange: (value: string) => void;
 }
 
-export const RuntimeVariablesList: React.FC<RuntimeVariableProps> = ({ searchValue, variables, onVariablesChange }) => {
+export const RuntimeVariablesList: React.FC<RuntimeVariablesListProps> = ({
+  variablesData,
+  variables,
+  searchValue,
+  onSearchValueChange,
+}) => {
   return (
     <VariablesList
-      searchValue={searchValue}
+      variablesData={variablesData}
       variables={variables}
-      onVariablesChange={onVariablesChange}
+      searchValue={searchValue}
+      onSearchValueChange={onSearchValueChange}
       container="runtime"
     />
   );

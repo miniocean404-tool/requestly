@@ -1,11 +1,29 @@
-import { ErrorCode } from "./types";
+import { ErrorCode, ErrorSeverity } from "./types";
 
-export class NativeError<T extends Record<string, any> = Record<string, any>> extends Error {
+export class NativeError extends Error {
   public errorCode: ErrorCode = ErrorCode.UNKNOWN;
-  private context: Partial<T> = {};
+  public severity: ErrorSeverity = ErrorSeverity.ERROR;
+  private _context: Record<string, any> = {};
+  public showBoundary: boolean = false;
 
-  addContext(ctx: Partial<T>) {
-    this.context = Object.assign(this.context, ctx);
+  constructor(message: string) {
+    super(message);
+    // To properly add type of error in Sentry
+    this.name = this.constructor.name;
+  }
+
+  addContext(ctx: Record<string, any>) {
+    this._context = Object.assign(this._context, ctx);
+    return this;
+  }
+
+  setSeverity(severity: ErrorSeverity) {
+    this.severity = severity;
+    return this;
+  }
+
+  setShowBoundary(showBoundary: boolean) {
+    this.showBoundary = showBoundary;
     return this;
   }
 
@@ -14,7 +32,14 @@ export class NativeError<T extends Record<string, any> = Record<string, any>> ex
     return this;
   }
 
-  get details() {
-    return this.context;
+  get context() {
+    return this._context;
+  }
+
+  static fromError(error: Error): NativeError {
+    const nativeErr = new NativeError(error.message);
+    nativeErr.name = error.name || "NativeError";
+    nativeErr.stack = error.stack;
+    return nativeErr;
   }
 }

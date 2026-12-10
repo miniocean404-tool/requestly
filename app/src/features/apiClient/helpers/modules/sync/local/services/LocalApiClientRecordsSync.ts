@@ -1,4 +1,4 @@
-import { ApiClientLocalMeta, ApiClientRecordsInterface, ResultPromise } from "../../interfaces";
+import { ApiClientLocalMeta, ApiClientRecordsInterface } from "../../interfaces";
 import { RQAPI } from "features/apiClient/types";
 import { fsManagerServiceAdapterProvider } from "services/fsManagerServiceAdapter";
 import { API, APIEntity, ApiRequestDetails, FileSystemResult, FileType } from "./types";
@@ -6,6 +6,10 @@ import { parseEntityVariables, parseFsId, parseNativeId } from "../../utils";
 import { v4 as uuidv4 } from "uuid";
 import { EnvironmentVariables } from "backend/environment/types";
 import { Authorization } from "features/apiClient/screens/apiClient/components/views/components/request/components/AuthorizationView/types/AuthConfig";
+import { ResponsePromise } from "backend/types";
+import { SavedRunConfig } from "features/apiClient/slices/runConfig/types";
+import { RunResult, SavedRunResult } from "features/apiClient/slices/common/runResults";
+import { apiRecordsRankingManager } from "features/apiClient/helpers/RankingManager";
 
 export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiClientLocalMeta> {
   meta: ApiClientLocalMeta;
@@ -18,23 +22,9 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     return fsManagerServiceAdapterProvider.get(this.meta.rootPath);
   }
 
-  private generateFileName() {
-    return `${uuidv4()}.json`;
-  }
-
-  private getNormalizedPath(path: string) {
-    const normalizedPath = path.endsWith("/") ? path : `${path}/`;
-    return normalizedPath;
-  }
-
-  private appendPath(basePath: string, resourcePath: string) {
-    const separator = basePath.endsWith("/") ? "" : "/";
-    return `${basePath}${separator}${resourcePath}`;
-  }
-
   private parseApiRequestDetails(requestDetails: ApiRequestDetails): RQAPI.Request {
     switch (requestDetails.type) {
-      case "http":
+      case RQAPI.ApiEntryType.HTTP:
         return {
           url: requestDetails.url,
           queryParams: requestDetails.queryParams,
@@ -43,8 +33,9 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
           body: requestDetails.body,
           bodyContainer: requestDetails.bodyContainer,
           contentType: requestDetails.contentType,
+          pathVariables: requestDetails.pathVariables,
         };
-      case "graphql":
+      case RQAPI.ApiEntryType.GRAPHQL:
         return {
           operation: requestDetails.operation,
           variables: requestDetails.variables,
@@ -60,7 +51,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
       if (e.type === "collection") {
         const collection: RQAPI.CollectionRecord = {
           id: parseFsId(e.id),
-          collectionId: e.collectionId,
+          collectionId: e.collectionId ?? null,
           name: e.name,
           description: e.description || "",
           ownerId: this.meta.rootPath,
@@ -83,7 +74,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
       } else {
         const api: RQAPI.ApiRecord = {
           id: parseFsId(e.id),
-          collectionId: e.collectionId,
+          collectionId: e.collectionId ?? null,
           name: e.data.name,
           ownerId: this.meta.rootPath,
           deleted: false,
@@ -91,6 +82,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
           updatedBy: "local",
           createdTs: Date.now(),
           updatedTs: Date.now(),
+          rank: e.data.rank,
 
           type: RQAPI.RecordType.API,
           data: {
@@ -112,30 +104,33 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
   }
 
   private parseApiRecordRequest(record: Partial<RQAPI.ApiRecord>): API["data"] {
-    switch (record.data.type) {
+    switch (record.data?.type) {
       case RQAPI.ApiEntryType.HTTP:
         return {
-          name: record.name || "Untitled Request",
+          name: record.name || "Untitled request",
+          rank: record.rank,
           request: {
             type: record.data.type,
             url: record.data.request.url,
-            scripts: record.data.scripts,
+            scripts: record.data.scripts ?? { postResponse: "", preRequest: "" },
             method: record.data.request.method,
             queryParams: record.data.request.queryParams,
             headers: record.data.request.headers,
             body: record.data.request?.body,
-            bodyContainer: record.data.request?.bodyContainer,
+            bodyContainer: record.data.request?.bodyContainer, // should be present Partial type is wrongly used
             contentType: record.data.request?.contentType,
             auth: record.data.auth,
+            pathVariables: record.data.request?.pathVariables,
           },
         };
       case RQAPI.ApiEntryType.GRAPHQL:
         return {
-          name: record.name || "Untitled Request",
+          name: record.name || "Untitled request",
+          rank: record.rank,
           request: {
             type: record.data.type,
             url: record.data.request.url,
-            scripts: record.data.scripts,
+            scripts: record.data.scripts ?? { postResponse: "", preRequest: "" },
             operation: record.data.request.operation,
             variables: record.data.request.variables,
             operationName: record.data.request.operationName,
@@ -143,17 +138,35 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
             auth: record.data.auth,
           },
         };
+      default: {
+        const httpRecord = record as RQAPI.HttpApiRecord;
+        return {
+          name: record.name || "Untitled Request",
+          rank: record.rank,
+          request: {
+            type: httpRecord.data.type,
+            url: httpRecord.data.request.url,
+            scripts: httpRecord.data.scripts ?? { postResponse: "", preRequest: "" },
+            method: httpRecord.data.request.method,
+            queryParams: httpRecord.data.request.queryParams,
+            headers: httpRecord.data.request.headers,
+            body: httpRecord.data.request?.body,
+            bodyContainer: httpRecord.data.request?.bodyContainer,
+            contentType: httpRecord.data.request?.contentType,
+            auth: httpRecord.data.auth,
+            pathVariables: httpRecord.data.request?.pathVariables,
+          },
+        };
+      }
     }
   }
 
-  generateApiRecordId(parentId?: string) {
-    const name = this.generateFileName();
-    return parseFsId(this.appendPath(parentId || this.meta.rootPath, name));
+  generateApiRecordId() {
+    return uuidv4();
   }
 
-  generateCollectionId(name: string, parentId?: string) {
-    const path = this.appendPath(parentId || this.meta.rootPath, name);
-    return parseFsId(this.getNormalizedPath(path));
+  generateCollectionId() {
+    return uuidv4();
   }
 
   async getAllRecords(): RQAPI.RecordsPromise {
@@ -207,7 +220,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
       {
         ...this.parseApiRecordRequest(record),
       },
-      record.collectionId
+      record.collectionId ?? null
     );
 
     if (result.type === "error") {
@@ -227,7 +240,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
 
   async createCollection(record: Partial<Omit<RQAPI.CollectionRecord, "id">>): RQAPI.ApiClientRecordPromise {
     const service = await this.getAdapter();
-    const result = await service.createCollection(record.name, record.collectionId);
+    const result = await service.createCollection(record.name ?? "Untitled Collection", record.collectionId);
 
     if (result.type === "error") {
       const message = result.error.message;
@@ -255,15 +268,12 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
       {
         ...this.parseApiRecordRequest(record),
       },
-      id
+      id,
+      record.collectionId ?? null
     );
 
     if (result.type === "error") {
-      return {
-        success: false,
-        data: null,
-        message: result.error.message,
-      };
+      throw new Error(result.error.message);
     }
 
     const [parsedApiRecord] = this.parseAPIEntities([result.content]);
@@ -272,29 +282,131 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
       data: parsedApiRecord,
     };
   }
-  async updateRecord(patch: Partial<Omit<RQAPI.ApiRecord, "id">>, nativeId: string): RQAPI.ApiClientRecordPromise {
+  async updateRecord(
+    patch: Partial<Omit<RQAPI.ApiClientRecord, "id">>,
+    nativeId: string
+  ): RQAPI.ApiClientRecordPromise {
     const id = parseNativeId(nativeId);
+    if (!patch.rank) {
+      const existingRecord = await this.getRecord(id);
+      if (existingRecord?.success && existingRecord.data) {
+        patch.rank = apiRecordsRankingManager.getEffectiveRank(existingRecord.data);
+      }
+    }
+    const isCollection = patch.type === RQAPI.RecordType.COLLECTION;
+    if (isCollection) {
+      return this.updateCollectionRecord(patch as Partial<Omit<RQAPI.CollectionRecord, "id">>, id);
+    }
+
+    // Handle API record updates
     const service = await this.getAdapter();
     const result = await service.updateRecord(
       {
-        ...this.parseApiRecordRequest(patch),
+        ...this.parseApiRecordRequest(patch as Partial<RQAPI.ApiRecord>),
         name: patch.name,
       },
       id
     );
 
     if (result.type === "error") {
-      return {
-        success: false,
-        data: null,
-        message: result.error.message,
-      };
+      throw new Error(result.error.message);
     }
 
     const [parsedApiRecord] = this.parseAPIEntities([result.content]);
+    if (!parsedApiRecord) {
+      return {
+        success: false,
+        data: null,
+        message: "Failed to parse API record",
+      };
+    }
     return {
       success: true,
       data: parsedApiRecord,
+    };
+  }
+
+  private async updateCollectionRecord(
+    patch: Partial<Omit<RQAPI.CollectionRecord, "id">>,
+    id: string
+  ): RQAPI.ApiClientRecordPromise {
+    const service = await this.getAdapter();
+
+    const currentCollectionResult = await service.getCollection(id);
+    if (currentCollectionResult.type === "error") {
+      return {
+        success: false,
+        data: null,
+        message: currentCollectionResult.error.message,
+      };
+    }
+
+    const [currentCollection] = this.parseAPIEntities([currentCollectionResult.content]);
+    const currentCollectionRecord = currentCollection as RQAPI.CollectionRecord;
+
+    // Update name if provided
+    if ("name" in patch && patch.name !== undefined && patch.name !== currentCollectionRecord.name) {
+      const renameResult = await service.renameCollection(id, patch.name);
+      if (renameResult.type === "error") {
+        return {
+          success: false,
+          data: null,
+          message: renameResult.error.message,
+        };
+      }
+
+      const [renamedCollection] = this.parseAPIEntities([renameResult.content]);
+      Object.assign(currentCollectionRecord, renamedCollection);
+    }
+
+    // Update description if provided
+    if (
+      "description" in patch &&
+      patch.description !== undefined &&
+      patch.description !== currentCollectionRecord.description
+    ) {
+      const descriptionResult = await service.updateCollectionDescription(id, patch.description);
+      if (descriptionResult.type === "error") {
+        return {
+          success: false,
+          data: null,
+          message: descriptionResult.error.message,
+        };
+      }
+      currentCollectionRecord.description = descriptionResult.content;
+    }
+
+    // Update variables if provided
+    if (patch.data?.variables !== undefined) {
+      const variablesResult = await service.setCollectionVariables(id, patch.data.variables);
+      if (variablesResult.type === "error") {
+        return {
+          success: false,
+          data: null,
+          message: variablesResult.error.message,
+        };
+      }
+      if (variablesResult.type === "success") {
+        currentCollectionRecord.data.variables = variablesResult.data;
+      }
+    }
+
+    // Update auth if provided
+    if (patch.data?.auth !== undefined) {
+      const authResult = await service.updateCollectionAuthData(id, patch.data.auth);
+      if (authResult.type === "error") {
+        return {
+          success: false,
+          data: null,
+          message: authResult.error.message,
+        };
+      }
+      currentCollectionRecord.data.auth = authResult.content;
+    }
+
+    return {
+      success: true,
+      data: currentCollectionRecord,
     };
   }
 
@@ -393,26 +505,25 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     if (result.type === "error") {
       return {
         success: false,
-        data: undefined,
+        data: "",
         message: result.error.message,
       };
     }
+
     return {
       success: true,
       data: result.content,
     };
   }
 
-  async updateCollectionAuthData(
-    collection: RQAPI.CollectionRecord
-  ): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }> {
+  async updateCollectionAuthData(collection: RQAPI.CollectionRecord): RQAPI.ApiClientRecordPromise {
     const service = await this.getAdapter();
     const result = await service.updateCollectionAuthData(collection.id, collection.data.auth);
 
     if (result.type === "error") {
       return {
         success: false,
-        data: undefined,
+        data: null,
         message: result.error.message,
       };
     }
@@ -449,7 +560,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     };
   }
 
-  async getRawFileData(id: string): Promise<{ success: boolean; data: unknown; message?: string }> {
+  async getRawFileData(id: string): Promise<{ success: boolean; data: string | null; message?: string }> {
     const service = await this.getAdapter();
     const result = await service.getRawFileData(id);
     if (result.type === "error") {
@@ -465,10 +576,7 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     };
   }
 
-  async createCollectionFromImport(
-    collection: RQAPI.CollectionRecord,
-    id: string
-  ): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }> {
+  async createCollectionFromImport(collection: RQAPI.CollectionRecord, id: string): RQAPI.ApiClientRecordPromise {
     const service = await this.getAdapter();
     const result = await service.createCollectionFromCompleteRecord(collection, id);
     if (result.type === "error") {
@@ -505,6 +613,17 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     };
   }
 
+  async batchWriteApiRecords(records: RQAPI.ApiRecord[]): Promise<RQAPI.ApiRecord[]> {
+    try {
+      for (const record of records) {
+        await this.createRecordWithId(record, record.id);
+      }
+      return records;
+    } catch (error) {
+      throw new Error(error.message);
+    }
+  }
+
   async duplicateApiEntities(entities: RQAPI.ApiClientRecord[]) {
     const result: RQAPI.ApiClientRecord[] = [];
     for (const entity of entities) {
@@ -528,6 +647,13 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     for (const entity of entities) {
       const moveResult = await (async () => {
         if (entity.type === RQAPI.RecordType.API) {
+          await service.updateRecord(
+            {
+              ...this.parseApiRecordRequest(entity as RQAPI.ApiRecord),
+              name: entity.name,
+            },
+            parseNativeId(entity.id)
+          );
           return service.moveRecord(entity.id, newParentId);
         }
         return service.moveCollection(entity.id, newParentId);
@@ -572,24 +698,96 @@ export class LocalApiClientRecordsSync implements ApiClientRecordsInterface<ApiC
     };
   }
 
+  async batchCreateCollectionRunDetails(
+    details: {
+      collectionId: RQAPI.CollectionRecord["id"];
+      runConfigs?: Record<string, SavedRunConfig>;
+      runResults?: RunResult[];
+    }[]
+  ): RQAPI.RecordsPromise {
+    return {
+      success: false,
+      data: { records: [], erroredRecords: [] },
+      message: "Not implemented",
+    };
+  }
+
   async getRunConfig(
     collectionId: RQAPI.ApiClientRecord["collectionId"],
     runConfigId: RQAPI.RunConfig["id"]
-  ): ResultPromise<RQAPI.RunConfig> {
+  ): ResponsePromise<SavedRunConfig> {
     return {
-      success: false,
-      data: null,
-      message: "Not implemented",
+      success: true,
+      data: {
+        id: runConfigId,
+        runOrder: [],
+        delay: 0,
+        iterations: 1,
+        dataFile: null,
+      },
     };
   }
 
   async upsertRunConfig(
     collectionId: RQAPI.ApiClientRecord["collectionId"],
     runConfig: Partial<RQAPI.RunConfig>
-  ): ResultPromise<RQAPI.RunConfig> {
+  ): ResponsePromise<SavedRunConfig> {
     return {
       success: false,
       data: null,
+      error: {
+        type: "INTERNAL_SERVER_ERROR",
+        message: "Not implemented",
+      },
+    };
+  }
+
+  async getRunResults(collectionId: RQAPI.ApiClientRecord["collectionId"]): ResponsePromise<RunResult[]> {
+    return {
+      success: true,
+      data: [],
+    };
+  }
+
+  async addRunResult(
+    collectionId: RQAPI.ApiClientRecord["collectionId"],
+    runResult: RunResult
+  ): ResponsePromise<SavedRunResult> {
+    return {
+      success: true,
+      data: {} as SavedRunResult,
+    };
+  }
+
+  async getAllExamples(
+    recordIds: string[]
+  ): Promise<{ success: boolean; data: { examples: RQAPI.ExampleApiRecord[]; failedRecordIds?: string[] } }> {
+    // TODO: Implement this, will be a dummy implementation for local ws
+    return {
+      success: true,
+      data: {
+        examples: [],
+        failedRecordIds: [],
+      },
+    };
+  }
+
+  async createExampleRequest(parentRequestId: string, example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise {
+    return {
+      success: true,
+      data: example,
+    };
+  }
+  async updateExampleRequest(example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise {
+    return {
+      success: true,
+      data: example,
+    };
+  }
+
+  async deleteExamples(exampleRecords: RQAPI.ExampleApiRecord[]): Promise<{ success: boolean; message?: string }> {
+    return {
+      success: true,
       message: "Not implemented",
     };
   }

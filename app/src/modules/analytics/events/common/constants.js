@@ -241,6 +241,10 @@ export const TEAMS = {
   MULTI_WORKSPACE_SELECTED: "multi_workspace_selected",
   MULTI_WORKSPACE_DESELECTED: "multi_workspace_deselected",
   MANAGE_WORKSPACE_CLICKED: "manage_workspace_clicked",
+
+  NEW_TEAM_CREATION_WORKFLOW_STARTED: "new_team_creation_workflow_started",
+  LOCAL_WORKSPACE_CREATION_CONFLICT_SHOWN: "local_workspace_creation_conflict_shown",
+  LOCAL_WORKSPACE_CREATION_MODE_SELECTED: "local_workspace_creation_mode_selected",
 };
 
 export const TRAFFIC_TABLE = {
@@ -257,4 +261,8 @@ export const FEATURE_LIMITER = {
 export const PRICING = {
   PAID_FEATURE_NUDGE_VIEWED: "paid_feature_nudge_viewed",
   VIEW_PRICING_PLANS_CLICKED: "view_pricing_plans_clicked",
+};
+
+export const AI = {
+  AI_FEATURES_CONSENT_MODAL_SHOWN: "ai_features_consent_modal_shown",
 };

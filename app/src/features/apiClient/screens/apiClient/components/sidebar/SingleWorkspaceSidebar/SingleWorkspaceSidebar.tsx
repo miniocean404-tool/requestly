@@ -12,14 +12,14 @@ import { EnvironmentsList } from "features/apiClient/screens/environment/compone
 import { useApiClientContext } from "features/apiClient/contexts";
 import { DeleteApiRecordModal, ImportFromCurlModal } from "../../modals";
 import { getEmptyApiEntry } from "../../../utils";
-import { ErrorFilesList } from "../components/ErrorFilesList/ErrorFileslist";
-import { useApiClientRepository } from "features/apiClient/contexts/meta";
 import { useNewApiClientContext } from "features/apiClient/hooks/useNewApiClientContext";
 import "./singleWorkspaceSidebar.scss";
-import { useApiClientFeatureContext } from "features/apiClient/contexts/meta";
-import { ApiClientFeatureContext } from "features/apiClient/store/apiClientFeatureContext/apiClientFeatureContext.store";
 import { MdOutlineSpaceDashboard } from "@react-icons/all-files/md/MdOutlineSpaceDashboard";
 import { RuntimeVariables } from "features/apiClient/screens/environment/components/RuntimeVariables/runtimevariables";
+import { ApiClientFeatureContext, useApiClientFeatureContext, useApiClientRepository } from "features/apiClient/slices";
+import { ErrorFilesList } from "../components/ErrorFilesList/ErrorFileslist";
+import { ExportWorkspaceAction } from "../components/exportWorkspaceAction/ExportWorkspaceAction";
+import { useFeatureIsOn } from "@growthbook/growthbook-react";
 
 interface Props {}
 
@@ -36,6 +36,7 @@ export const SingleWorkspaceSidebar: React.FC<Props> = () => {
   const [activeKey, setActiveKey] = useState<ApiClientSidebarTabKey>(ApiClientSidebarTabKey.COLLECTIONS);
   const [recordTypeToBeCreated, setRecordTypeToBeCreated] = useState<RQAPI.RecordType | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const isWorkspaceExportEnabled = useFeatureIsOn("api_client_workspace_export");
 
   const {
     history,
@@ -254,6 +255,7 @@ export const SingleWorkspaceSidebar: React.FC<Props> = () => {
             activeKey={activeKey}
             defaultActiveKey={ApiClientSidebarTabKey.COLLECTIONS}
             onChange={handleActiveTabChange}
+            tabBarExtraContent={isWorkspaceExportEnabled ? { right: <ExportWorkspaceAction /> } : undefined}
           />
         </div>
         <ErrorFilesList />

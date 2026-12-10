@@ -33,7 +33,6 @@ const AuthorizationForm = <AuthType extends AuthConfigMeta.AuthWithConfig>({
   const { formState, handleFormChange } = useAuthFormState(formType, onChangeHandler, defaultAuthValues);
 
   const scopedVariables = useScopedVariables(recordId);
-
   return (
     <div className="form">
       {formData.map((formField, index) => (
@@ -104,7 +103,7 @@ function generateFields(
           value={formState[field.id]}
           options={field.options}
           defaultValue={field.defaultValue}
-          className={field.className ?? ""}
+          className={`${field.className ?? ""} select-full`}
           onChange={(value: any) => onChangeHandler(value, field.id)}
         />
       );

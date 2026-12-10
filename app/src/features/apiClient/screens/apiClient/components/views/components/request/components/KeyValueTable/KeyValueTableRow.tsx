@@ -1,11 +1,15 @@
 import React, { useContext } from "react";
 import { Checkbox, Form, FormInstance } from "antd";
-import { KeyValuePair } from "features/apiClient/types";
+import { KeyValueDataType, KeyValueFormType, KeyValuePair } from "features/apiClient/types";
 import SingleLineEditor from "features/apiClient/screens/environment/components/SingleLineEditor";
 import InfoIcon from "components/misc/InfoIcon";
 import { Conditional } from "components/common/Conditional";
 import { INVALID_KEY_CHARACTERS } from "features/apiClient/constants";
 import { ScopedVariables } from "features/apiClient/helpers/variableResolver/variable-resolver";
+import KeyValueDescriptionCell from "./KeyValueTableDescriptionCell";
+import { KeyValueTypeCell, ValidationWarning } from "./KeyValueTableTypeCell";
+import { captureException } from "@sentry/react";
+import HEADER_SUGGESTIONS from "config/constants/sub/header-suggestions";
 
 const EditableContext = React.createContext<FormInstance<any> | null>(null);
 
@@ -13,7 +17,7 @@ interface EditableRowProps {
   index: number;
 }
 
-export const EditableRow: React.FC<EditableRowProps> = ({ index, ...props }) => {
+export const KeyValueTableEditableRow: React.FC<EditableRowProps> = ({ index, ...props }) => {
   const [form] = Form.useForm();
   return (
     <Form form={form} component={false}>
@@ -32,9 +36,11 @@ interface EditableCellProps {
   variables: ScopedVariables;
   handleUpdatePair: (record: KeyValuePair) => void;
   checkInvalidCharacter: boolean;
+  error?: string | null;
+  tableType?: string;
 }
 
-export const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> = ({
+export const KeyValueTableEditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> = ({
   title,
   editable,
   children,
@@ -43,9 +49,16 @@ export const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> 
   variables,
   handleUpdatePair,
   checkInvalidCharacter,
+  error,
+  tableType,
   ...restProps
 }) => {
   const form = useContext(EditableContext);
+
+  if (!form) {
+    captureException(new Error("EditableCell rendered outside Key-Value table context"));
+    return <td {...restProps}>{children}</td>;
+  }
 
   const save = async () => {
     try {
@@ -58,6 +71,30 @@ export const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> 
 
   if (!editable) {
     return <td {...restProps}>{children}</td>;
+  }
+
+  const isDescription = dataIndex === "description";
+  const isDataTypeField = dataIndex === "dataType";
+
+  if (isDescription) {
+    return (
+      <td {...restProps}>
+        <KeyValueDescriptionCell record={record} dataIndex={dataIndex} form={form} onSave={save} />
+      </td>
+    );
+  }
+
+  if (isDataTypeField) {
+    return (
+      <td {...restProps}>
+        <KeyValueTypeCell
+          record={record?.dataType ?? KeyValueDataType.STRING}
+          dataIndex={dataIndex}
+          form={form}
+          onSave={save}
+        />
+      </td>
+    );
   }
 
   return (
@@ -91,7 +128,11 @@ export const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> 
                 save();
               }}
               variables={variables}
+              suggestions={
+                tableType === KeyValueFormType.HEADERS && dataIndex === "key" ? HEADER_SUGGESTIONS.Request : undefined
+              }
             />
+
             <Conditional
               condition={INVALID_KEY_CHARACTERS.test(record?.key) && dataIndex === "key" && checkInvalidCharacter}
             >
@@ -108,6 +149,11 @@ export const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> 
                     fontFamily: "Material Symbols Outlined",
                   }}
                 />
+              </div>
+            </Conditional>
+            <Conditional condition={!!error && dataIndex === "value"}>
+              <div className="key-value-table-error-icon">
+                <ValidationWarning error={error!} />
               </div>
             </Conditional>
           </div>

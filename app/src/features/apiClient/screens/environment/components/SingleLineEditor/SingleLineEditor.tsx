@@ -1,15 +1,20 @@
-import React, { useRef, useEffect, useState } from "react";
+import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { EditorView, placeholder as cmPlaceHolder, keymap } from "@codemirror/view";
-import { EditorState, Prec } from "@codemirror/state";
+import { EditorState } from "@codemirror/state";
 import { history, historyKeymap } from "@codemirror/commands";
-import { highlightVariablesPlugin } from "./plugins/highlightVariables";
+import { startCompletion } from "@codemirror/autocomplete"; // New Import
 import { VariablePopover } from "componentsV2/CodeEditor/components/EditorV2/components/VariablePopOver";
 import "componentsV2/CodeEditor/components/EditorV2/components/VariablePopOver/variable-popover.scss";
-import generateCompletionsForVariables from "componentsV2/CodeEditor/components/EditorV2/plugins/generateAutoCompletions";
-import * as Sentry from "@sentry/react";
 import "./singleLineEditor.scss";
 import { SingleLineEditorProps } from "./types";
 import { Conditional } from "components/common/Conditional";
+import {
+  customKeyBinding,
+  generateCompletionsForVariables,
+  highlightVariablesPlugin,
+} from "componentsV2/CodeEditor/components/EditorV2/plugins";
+import { VariableAutocompletePopover } from "../VariableAutocompletePopover/VariableAutocompletePopover";
+import { useVariableAutocomplete } from "../hooks/useVariableAutocomplete";
 
 export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
   className,
@@ -18,10 +23,20 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
   placeholder,
   onPressEnter,
   onBlur,
+  onPaste,
   variables,
+  suggestions,
 }) => {
-  const editorRef = useRef(null);
-  const editorViewRef = useRef(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const editorViewRef = useRef<EditorView | null>(null);
+
+  const {
+    autocompleteState,
+    autocompleteExtension,
+    handleSelectVariable,
+    handleCloseAutocomplete,
+  } = useVariableAutocomplete({ editorViewRef });
+
   /*
   onKeyDown, onBlur and onChange is in the useEffect dependencies (implicitly through the editor setup),
   which causes the editor to be recreated when onKeyDown changes
@@ -30,15 +45,42 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
   */
   const onBlurRef = useRef(onBlur);
   const onChangeRef = useRef(onChange);
+  const onPasteRef = useRef(onPaste);
   const previousDefaultValueRef = useRef(defaultValue);
+  const isPopoverPinnedRef = useRef(false);
+
+  const emptyVariables = useMemo(() => new Map(), []);
 
   useEffect(() => {
     onBlurRef.current = onBlur;
     onChangeRef.current = onChange;
-  }, [onBlur, onChange]);
+    onPasteRef.current = onPaste;
+  }, [onBlur, onChange, onPaste]);
 
-  const [hoveredVariable, setHoveredVariable] = useState(null); // Track hovered variable
+  const [hoveredVariable, setHoveredVariable] = useState<string | null>(null);
   const [popupPosition, setPopupPosition] = useState({ x: 0, y: 0 });
+  const [isPopoverPinned, setIsPopoverPinned] = useState(false);
+
+  useEffect(() => {
+    isPopoverPinnedRef.current = isPopoverPinned;
+  }, [isPopoverPinned]);
+
+  const handleMouseLeave = useCallback(() => {
+    if (!isPopoverPinnedRef.current) {
+      setHoveredVariable(null);
+    }
+  }, []);
+
+  const handleSetVariable = useCallback(
+    (variable: string | null) => {
+      if (!variable) {
+        handleMouseLeave();
+      } else {
+        setHoveredVariable(variable);
+      }
+    },
+    [handleMouseLeave]
+  );
 
   useEffect(() => {
     if (editorViewRef.current) {
@@ -46,14 +88,7 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
       editorViewRef.current = null;
     }
 
-    if (typeof defaultValue !== "string") {
-      Sentry.captureException(new Error("Editor defaultValue must be a string"), {
-        extra: {
-          defaultValue,
-        },
-      });
-    }
-
+    if (!editorRef.current) return;
     /*
     CodeMirror uses extensions to configure DOM interactions.
     Prec.highest ensures your keybinding takes priority.
@@ -62,43 +97,11 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
     editorViewRef.current = new EditorView({
       parent: editorRef.current,
       state: EditorState.create({
-        doc: typeof defaultValue === "string" ? defaultValue : "", // hack to scope down the crash
+        doc: typeof defaultValue === "string" ? defaultValue : "",
         extensions: [
           history(),
           keymap.of(historyKeymap),
-          Prec.highest(
-            keymap.of([
-              {
-                key: "Mod-s",
-                run: (view) => {
-                  const event = new KeyboardEvent("keydown", {
-                    key: "s",
-                    metaKey: navigator.platform.includes("Mac"),
-                    ctrlKey: !navigator.platform.includes("Mac"),
-                    bubbles: true,
-                    cancelable: true,
-                  });
-                  view.dom.dispatchEvent(event);
-                  return true;
-                },
-              },
-              {
-                key: "Mod-Enter",
-                run: (view) => {
-                  const event = new KeyboardEvent("keydown", {
-                    key: "Enter",
-                    metaKey: navigator.platform.includes("Mac"),
-                    ctrlKey: !navigator.platform.includes("Mac"),
-                    bubbles: true,
-                    cancelable: true,
-                  });
-                  view.dom.dispatchEvent(event);
-                  return true;
-                },
-              },
-            ])
-          ),
-
+          customKeyBinding,
           EditorState.transactionFilter.of((tr) => {
             return tr.newDoc.lines > 1 ? [] : [tr];
           }),
@@ -107,26 +110,57 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
               onChangeRef.current?.(update.state.doc.toString());
             }
           }),
+          autocompleteExtension,
           EditorView.domEventHandlers({
             blur: (_, view) => {
               onBlurRef.current?.(view.state.doc.toString());
+              handleCloseAutocomplete();
+            },
+            // Added Focus logic from New Code
+            focus: (_, view) => {
+              if (suggestions?.length) {
+                // Timeout ensures the editor is fully focused before opening menu
+                setTimeout(() => startCompletion(view), 0);
+              }
             },
             keypress: (event, view) => {
               if (event.key === "Enter") {
                 onPressEnter?.(event, view.state.doc.toString());
               }
             },
+            paste: (event, view) => {
+              const pastedText = event.clipboardData?.getData("text/plain");
+              if (!pastedText) return;
+
+              // Call the onPaste handler first to let parent decide if it should handle the paste
+              // (e.g., for cURL import)
+              onPasteRef.current?.(event, pastedText);
+              // If parent didn't prevent default, handle multiline paste conversion
+              if (!event.defaultPrevented && pastedText.includes("\n")) {
+                event.preventDefault();
+                const singleLineText = pastedText.replace(/\\\s*\n\s*/g, " ").replace(/\n/g, " ");
+                view.dispatch(
+                  view.state.update({
+                    changes: {
+                      from: view.state.selection.main.from,
+                      to: view.state.selection.main.to,
+                      insert: singleLineText,
+                    },
+                  })
+                );
+              }
+            },
           }),
           highlightVariablesPlugin(
             {
-              setHoveredVariable,
+              handleSetVariable,
               setPopupPosition,
             },
-            variables
+            variables || emptyVariables
           ),
-          generateCompletionsForVariables(variables),
+          generateCompletionsForVariables(emptyVariables, suggestions),
           cmPlaceHolder(placeholder ?? "Input here"),
-        ],
+        ].filter((ext): ext is NonNullable<typeof ext> => ext !== null),
       }),
     });
 
@@ -137,7 +171,7 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
     //Need to disable to implement the onChange handler
     // Shouldn't be recreated every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeholder, variables]);
+  }, [placeholder, variables, handleSetVariable, suggestions]);
 
   useEffect(() => {
     if (defaultValue !== previousDefaultValueRef.current) {
@@ -163,20 +197,38 @@ export const RQSingleLineEditor: React.FC<SingleLineEditorProps> = ({
     }
   }, [defaultValue]);
 
+  const handleClosePopover = useCallback(() => {
+    setHoveredVariable(null);
+    setIsPopoverPinned(false);
+  }, []);
+
   return (
-    <div
-      ref={editorRef}
-      className={`${className ?? ""} editor-popup-container ant-input`}
-      onMouseLeave={() => setHoveredVariable(null)}
-    >
-      <Conditional condition={hoveredVariable}>
-        <VariablePopover
-          editorRef={editorRef}
-          hoveredVariable={hoveredVariable}
-          popupPosition={popupPosition}
-          variables={variables}
-        />
-      </Conditional>
-    </div>
+    <>
+      <div
+        ref={editorRef}
+        className={`${className ?? ""} editor-popup-container ant-input`}
+        onMouseLeave={handleMouseLeave}
+      >
+        <Conditional condition={!!hoveredVariable}>
+          <VariablePopover
+            editorRef={editorRef as React.RefObject<HTMLDivElement>}
+            hoveredVariable={hoveredVariable || ""}
+            popupPosition={popupPosition}
+            variables={variables || emptyVariables}
+            onClose={handleClosePopover}
+            onPinChange={setIsPopoverPinned}
+          />
+        </Conditional>
+      </div>
+
+      <VariableAutocompletePopover
+        show={autocompleteState.show}
+        position={autocompleteState.position}
+        search={autocompleteState.filter}
+        variables={variables}
+        onSelect={handleSelectVariable}
+        onClose={handleCloseAutocomplete}
+      />
+    </>
   );
 };

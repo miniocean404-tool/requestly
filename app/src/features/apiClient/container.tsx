@@ -1,34 +1,34 @@
-import React, { useEffect, useLayoutEffect, useState } from "react";
-import APIClientSidebar from "./screens/apiClient/components/sidebar/APIClientSidebar";
 import { TabsContainer } from "componentsV2/Tabs/components/TabsContainer";
-import { TabServiceProvider } from "componentsV2/Tabs/store/TabServiceContextProvider";
-import { LocalSyncRefreshHandler } from "./LocalSyncRefreshHandler";
-import "./container.scss";
-import { ApiClientLoadingView } from "./screens/apiClient/components/views/components/ApiClientLoadingView/ApiClientLoadingView";
-import { clearAllStaleContextOnAuthChange, setupContextWithRepo } from "./commands/context";
-import { useSelector } from "react-redux";
-import { getActiveWorkspace } from "store/slices/workspaces/selectors";
-import {
-  apiClientMultiWorkspaceViewStore,
-  ApiClientViewMode,
-  useApiClientMultiWorkspaceView,
-} from "./store/multiWorkspaceView/multiWorkspaceView.store";
-import Daemon from "./store/apiRecords/Daemon";
-import { ApiClientProvider } from "./contexts";
-import { loadWorkspaces } from "./commands/multiView/loadPendingWorkspaces.command";
-import { getUserAuthDetails } from "store/slices/global/user/selectors";
-import { createRepository } from "./commands/context/setupContext.command";
+import React, { useEffect, useLayoutEffect, useState } from "react";
+import { DndProvider } from "react-dnd";
+import { HTML5Backend } from "react-dnd-html5-backend";
+import { useDispatch, useSelector } from "react-redux";
+import { useFeatureIsOn } from "@growthbook/growthbook-react";
 import Split from "react-split";
+import { getUserAuthDetails } from "store/slices/global/user/selectors";
+import { RootState } from "store/types";
+import "./container.scss";
+import { ApiClientProvider } from "./contexts";
+import APIClientSidebar from "./screens/apiClient/components/sidebar/APIClientSidebar";
+import { ApiClientLoadingView } from "./screens/apiClient/components/views/components/ApiClientLoadingView/ApiClientLoadingView";
+import { useWorkspaceLoadingError } from "./slices";
+import { getWorkspaceViewSlice } from "./slices/workspaceView/slice";
+import { setupWorkspaceView } from "./slices/workspaceView/thunks";
+import Daemon from "./store/apiRecords/Daemon";
+import { MigrationBlockModal } from "./screens/migrationBlock";
+import { MIGRATION_BLOCK_FLAG } from "./screens/migrationBlock/constants";
 
 const ApiClientFeatureContainer: React.FC = () => {
+  const dispatch = useDispatch();
   const user: Record<string, any> = useSelector(getUserAuthDetails);
-  const activeWorkspace = useSelector(getActiveWorkspace);
-  const [viewMode, isLoaded, getViewMode] = useApiClientMultiWorkspaceView((s) => [
-    s.viewMode,
-    s.isLoaded,
-    s.getViewMode,
-  ]);
+  const isSetupDone = useSelector((s: RootState) => getWorkspaceViewSlice(s).isSetupDone);
   const [screenWidth, setScreenWidth] = useState(window.innerWidth);
+  const loadingError = useWorkspaceLoadingError();
+
+  // Block-modal mount: container only gates on the show-flag (kill-switch).
+  // The modal reads its own per-variant flags (dismissable, cloud-force)
+  // internally, so adding new variants doesn't churn this file.
+  const isBlockFlagOn = useFeatureIsOn(MIGRATION_BLOCK_FLAG);
 
   useLayoutEffect(() => {
     const handleResize = () => {
@@ -44,48 +44,24 @@ const ApiClientFeatureContainer: React.FC = () => {
   };
 
   useEffect(() => {
-    (async () => {
-      if (getViewMode() === ApiClientViewMode.MULTI) {
-        await loadWorkspaces();
-        return;
-      }
-    })();
-  }, [getViewMode]);
+    dispatch(
+      setupWorkspaceView({
+        userId: user.details?.profile?.uid,
+      }) as any
+    );
+  }, [dispatch, user.details?.profile?.uid]);
 
-  useEffect(() => {
-    if (viewMode === ApiClientViewMode.MULTI) {
-      return;
-    }
-
-    if (!activeWorkspace) {
-      return;
-    }
-
-    (async () => {
-      apiClientMultiWorkspaceViewStore.getState().setIsLoaded(false);
-
-      clearAllStaleContextOnAuthChange({
-        user: { loggedIn: user.loggedIn },
-        workspaceType: activeWorkspace.workspaceType,
-      });
-
-      const repository = createRepository(activeWorkspace, {
-        loggedIn: user.loggedIn,
-        uid: user.details?.profile?.uid ?? "",
-      });
-
-      await setupContextWithRepo(activeWorkspace.id, repository);
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- not adding `activeWorkspace` to control reactivity
-  }, [user.loggedIn, user.details?.profile?.uid, activeWorkspace?.id, viewMode]);
-
-  if (!isLoaded) {
+  if (!isSetupDone) {
     return <ApiClientLoadingView />;
   }
 
+  if (loadingError) {
+    throw loadingError;
+  }
+
   return (
-    <TabServiceProvider>
-      <LocalSyncRefreshHandler />
+    <DndProvider backend={HTML5Backend} context={window}>
+      {/*<LocalSyncRefreshHandler /> */}
       <div className="api-client-container">
         <Daemon />
         <ApiClientProvider>
@@ -112,9 +88,10 @@ const ApiClientFeatureContainer: React.FC = () => {
             <APIClientSidebar />
             <TabsContainer />
           </Split>
+          {isBlockFlagOn && <MigrationBlockModal />}
         </ApiClientProvider>
       </div>
-    </TabServiceProvider>
+    </DndProvider>
   );
 };
 

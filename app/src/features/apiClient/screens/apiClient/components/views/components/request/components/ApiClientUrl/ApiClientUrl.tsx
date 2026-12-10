@@ -5,12 +5,21 @@ import "./apiClientUrl.css";
 
 interface ApiClientUrlProps {
   url: string;
+  placeholder: string;
   currentEnvironmentVariables: ScopedVariables;
   onEnterPress: (e: KeyboardEvent) => void;
   onUrlChange: (value: string) => void;
+  onPaste?: (e: ClipboardEvent, text: string) => void;
 }
 
-export const ApiClientUrl = ({ url, currentEnvironmentVariables, onEnterPress, onUrlChange }: ApiClientUrlProps) => {
+export const ApiClientUrl = ({
+  url,
+  currentEnvironmentVariables,
+  placeholder,
+  onEnterPress,
+  onUrlChange,
+  onPaste,
+}: ApiClientUrlProps) => {
   const handleUrlChange = useCallback(
     (value: string) => {
       onUrlChange(value);
@@ -21,13 +30,14 @@ export const ApiClientUrl = ({ url, currentEnvironmentVariables, onEnterPress, o
   return (
     <SingleLineEditor
       className="api-request-url"
-      placeholder="Enter or paste GraphQL endpoint URL"
+      placeholder={placeholder}
       //value={entry.request.url}
       defaultValue={url}
       onChange={(value) => {
         handleUrlChange(value);
       }}
       onPressEnter={onEnterPress}
+      onPaste={onPaste}
       variables={currentEnvironmentVariables}
       // prefix={<Favicon size="small" url={entry.request.url} debounceWait={500} style={{ marginRight: 2 }} />}
     />

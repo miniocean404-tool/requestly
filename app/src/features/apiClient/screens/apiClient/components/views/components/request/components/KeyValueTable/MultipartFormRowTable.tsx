@@ -10,7 +10,7 @@ import { RQButton } from "lib/design-system-v2/components";
 import FileDropdown from "./FileDropdown";
 import * as Sentry from "@sentry/react";
 import { ScopedVariables } from "features/apiClient/helpers/variableResolver/variable-resolver";
-import { useApiClientFileStore } from "features/apiClient/store/apiClientFilesStore";
+import { FileFeature, useApiClientFileStore } from "features/apiClient/store/apiClientFilesStore";
 
 const EditableContext = React.createContext<FormInstance<any> | null>(null);
 
@@ -53,14 +53,21 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
   const [addFile, removeFile] = useApiClientFileStore((state) => [state.addFile, state.removeFile]);
   const form = useContext(EditableContext);
 
-  const save = async () => {
+  if (!form) {
+    Sentry.captureException(new Error("EditableCell rendered outside Multi-Part Form table context"));
+    return <td {...restProps}>{children}</td>;
+  }
+
+  const save = async (manualOverrides: Partial<RQAPI.FormDataKeyValuePair> = {}) => {
     try {
       const values = await form.validateFields();
-      handleUpdatePair({ ...record, ...values });
+      // Order matters: record -> form values -> manual overrides
+      handleUpdatePair({ ...record, ...values, ...manualOverrides });
     } catch (error) {
       Sentry.captureMessage("Error saving key-value pair", error);
     }
   };
+
   if (!editable) {
     return <td {...restProps}>{children}</td>;
   }
@@ -73,7 +80,7 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
         path,
         size,
         source: "desktop",
-        isFileValid: true,
+        fileFeature: FileFeature.FILE_BODY,
       });
 
       return {
@@ -153,17 +160,17 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
                 ]}
                 defaultValue={record?.type ?? FormDropDownOptions.TEXT}
                 onChange={(value) => {
-                  record.type = value;
                   //clear the value if type is changed to file, because earlier value remains there
-                  const newValue: string | [] = value === FormDropDownOptions.FILE ? [] : "";
-                  form.setFieldsValue({ value: newValue });
-                  save();
+                  const newValue: string | RQAPI.MultipartFileValue[] = value === FormDropDownOptions.FILE ? [] : "";
+                  form.setFieldsValue({ type: value, value: newValue });
+                  save({ type: value, value: newValue } as Partial<RQAPI.FormDataKeyValuePair>);
                 }}
               />
             )}
 
             {(dataIndex === "key" || (dataIndex === "value" && record.type === FormDropDownOptions.TEXT)) && (
               <SingleLineEditor
+                key={`${dataIndex}-${record.id}-${record.type ?? FormDropDownOptions.TEXT}`}
                 className={`key-value-table-input ${
                   record.isEnabled === false ? "key-value-table-input-disabled" : ""
                 }`}
@@ -178,7 +185,9 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
             )}
 
             <Conditional
-              condition={INVALID_KEY_CHARACTERS.test(record?.key) && dataIndex === "key" && checkInvalidCharacter}
+              condition={
+                INVALID_KEY_CHARACTERS.test(record?.key) && dataIndex === "key" && Boolean(checkInvalidCharacter)
+              }
             >
               <div className="key-value-table-error-icon">
                 <InfoIcon
@@ -198,7 +207,7 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
 
             {dataIndex === "value" &&
               record?.type === FormDropDownOptions.FILE &&
-              (!Array.isArray(record.value) || record.value.length === 0) && (
+              (!Array.isArray(record?.value) || record?.value?.length === 0) && (
                 <RQButton
                   size="small"
                   type="secondary"
@@ -209,7 +218,7 @@ export const MultiEditableCell: React.FC<React.PropsWithChildren<EditableCellPro
                 </RQButton>
               )}
 
-            {dataIndex === "value" && record?.type === FormDropDownOptions.FILE && record.value.length > 0 && (
+            {dataIndex === "value" && record?.type === FormDropDownOptions.FILE && record?.value?.length > 0 && (
               <FileDropdown
                 MultipartFormEntry={record}
                 onAddMoreFiles={handleAddMoreFiles}

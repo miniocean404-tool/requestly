@@ -1,5 +1,5 @@
 import { RQAPI } from "features/apiClient/types";
-import { ApiClientLocalStoreMeta, ApiClientRecordsInterface, ResultPromise } from "../../interfaces";
+import { ApiClientLocalStoreMeta, ApiClientRecordsInterface } from "../../interfaces";
 import { ErroredRecord } from "../../local/services/types";
 import { sanitizeRecord } from "backend/apiClient/upsertApiRecord";
 import { Timestamp } from "firebase/firestore";
@@ -9,6 +9,10 @@ import { omit } from "lodash";
 import { ApiClientLocalDbQueryService } from "../helpers";
 import { ApiClientLocalDbTable } from "../helpers/types";
 import { v4 as uuidv4 } from "uuid";
+import { ResponsePromise } from "backend/types";
+import { LocalStore } from "./types";
+import { RunResult, SavedRunResult } from "features/apiClient/slices/common/runResults";
+import { SavedRunConfig, SavedRunConfigRecord } from "features/apiClient/slices/runConfig/types";
 
 export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClientLocalStoreMeta> {
   meta: ApiClientLocalStoreMeta;
@@ -54,7 +58,6 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
 
   async createRecord(record: Partial<RQAPI.ApiClientRecord>): RQAPI.ApiClientRecordPromise {
     const sanitizedRecord = sanitizeRecord(record as RQAPI.ApiClientRecord);
-
     const newRecord = {
       ...sanitizedRecord,
       id: this.getNewId(),
@@ -64,9 +67,9 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
       collectionId: record.collectionId || "",
       description: record.description || "",
       deleted: false,
-      ownerId: null,
-      createdBy: null,
-      updatedBy: null,
+      ownerId: "",
+      createdBy: "",
+      updatedBy: "",
       createdTs: Timestamp.now().toMillis(),
       updatedTs: Timestamp.now().toMillis(),
     } as RQAPI.ApiClientRecord;
@@ -80,7 +83,7 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
   }
 
   // TODO: refactor this to avoid code duplication
-  async createRecordWithId(record: Partial<RQAPI.ApiClientRecord>, id: string) {
+  async createRecordWithId(record: Partial<RQAPI.ApiClientRecord>, id: string): RQAPI.ApiClientRecordPromise {
     const sanitizedRecord = sanitizeRecord(record as RQAPI.ApiClientRecord);
 
     const newRecord = {
@@ -92,9 +95,9 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
       collectionId: record.collectionId || "",
       description: record.description || "",
       deleted: false,
-      ownerId: null,
-      createdBy: null,
-      updatedBy: null,
+      ownerId: "",
+      createdBy: "",
+      updatedBy: "",
       createdTs: Timestamp.now().toMillis(),
       updatedTs: Timestamp.now().toMillis(),
     } as RQAPI.ApiClientRecord;
@@ -141,11 +144,13 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
       return { success: false, data: null, message: "Collection not found!" };
     }
 
+    const collectionRecord: RQAPI.CollectionRecord = record.data as RQAPI.CollectionRecord;
+
     const updatedRecord: RQAPI.CollectionRecord = {
-      ...record.data,
+      ...collectionRecord,
       type: RQAPI.RecordType.COLLECTION,
       data: {
-        ...record.data.data,
+        ...collectionRecord.data,
         variables,
       },
     };
@@ -157,19 +162,22 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
     return this.updateRecord({ id, name: newName }, id);
   }
 
-  async updateCollectionDescription(id: string, description: string) {
+  async updateCollectionDescription(
+    id: string,
+    description: string
+  ): Promise<{ success: boolean; data: string; message?: string }> {
     const result = await this.updateRecord({ id, description }, id);
 
     if (result.success) {
       return {
         success: result.success,
-        data: result.data.description,
+        data: result.data.description || "",
       };
     }
 
     return {
       success: result.success,
-      data: result.data.description,
+      data: "",
       message: "Something went wrong while updating collection description",
     };
   }
@@ -190,24 +198,21 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
     return this.getNewId();
   }
 
-  async writeToRawFile(): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }> {
+  async writeToRawFile(): RQAPI.ApiClientRecordPromise {
     return {
       success: true,
-      data: undefined,
+      data: {} as RQAPI.ApiClientRecord, // dummy response
     };
   }
 
-  async getRawFileData(id: string): Promise<{ success: boolean; data: unknown; message?: string }> {
+  async getRawFileData(id: string): Promise<{ success: boolean; data: null; message?: string }> {
     return {
       success: true,
-      data: undefined,
+      data: null,
     };
   }
 
-  async createCollectionFromImport(
-    collection: RQAPI.CollectionRecord,
-    id: string
-  ): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }> {
+  async createCollectionFromImport(collection: RQAPI.CollectionRecord, id: string): RQAPI.ApiClientRecordPromise {
     return this.createRecordWithId(collection, id);
   }
 
@@ -229,6 +234,11 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
     return {
       success: true,
     };
+  }
+
+  async batchWriteApiRecords(records: RQAPI.ApiRecord[]): Promise<RQAPI.ApiRecord[]> {
+    await this.queryService.createBulkRecords(records);
+    return records;
   }
 
   async batchCreateRecordsWithExistingId(records: RQAPI.ApiClientRecord[]): RQAPI.RecordsPromise {
@@ -283,25 +293,271 @@ export class LocalStoreRecordsSync implements ApiClientRecordsInterface<ApiClien
     return this.queryService.getIsAllCleared();
   }
 
-  async getRunConfig(
-    collectionId: RQAPI.ApiClientRecord["collectionId"],
-    runConfigId: RQAPI.RunConfig["id"]
-  ): ResultPromise<RQAPI.RunConfig> {
+  async batchCreateCollectionRunDetails(
+    details: {
+      collectionId: RQAPI.CollectionRecord["id"];
+      runConfigs?: Record<string, SavedRunConfig>;
+      runResults?: RunResult[];
+    }[]
+  ): RQAPI.RecordsPromise {
     return {
       success: false,
-      data: null,
+      data: { records: [], erroredRecords: [] },
       message: "Not implemented",
     };
   }
 
+  private async getCollectionDetails(
+    collectionId: RQAPI.ApiClientRecord["collectionId"]
+  ): Promise<LocalStore.CollectionRecord | null> {
+    if (collectionId == null) {
+      return null;
+    }
+
+    const result = await this.getRecord(collectionId);
+
+    if (!result.success) {
+      return null;
+    }
+
+    return result.data as LocalStore.CollectionRecord;
+  }
+
+  async getRunConfig(
+    collectionId: RQAPI.ApiClientRecord["collectionId"],
+    runConfigId: RQAPI.RunConfig["id"]
+  ): ResponsePromise<SavedRunConfig> {
+    try {
+      const collection = await this.getCollectionDetails(collectionId);
+
+      if (!collection) {
+        return {
+          success: false,
+          data: null,
+          error: {
+            type: "NOT_FOUND",
+            message: "Collection not found!",
+          },
+        };
+      }
+
+      const runConfig = collection?.runConfigs?.[runConfigId];
+
+      if (!runConfig) {
+        return {
+          success: false,
+          data: null,
+          error: {
+            type: "NOT_FOUND",
+            message: "Not found!",
+          },
+        };
+      }
+
+      return {
+        success: true,
+        data: {
+          id: runConfigId,
+          runOrder: runConfig.runOrder,
+          delay: runConfig.delay,
+          iterations: runConfig.iterations,
+          dataFile: runConfig.dataFile,
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        data: null,
+        error: {
+          type: "INTERNAL_SERVER_ERROR",
+          message: "Something went wrong!",
+        },
+      };
+    }
+  }
+
   async upsertRunConfig(
     collectionId: RQAPI.ApiClientRecord["collectionId"],
-    runConfig: Partial<RQAPI.RunConfig>
-  ): ResultPromise<RQAPI.RunConfig> {
+    runConfig: SavedRunConfig
+  ): ResponsePromise<SavedRunConfig> {
+    try {
+      const collection = await this.getCollectionDetails(collectionId);
+
+      if (!collection) {
+        return {
+          success: false,
+          data: null,
+          error: {
+            type: "NOT_FOUND",
+            message: "Collection not found!",
+          },
+        };
+      }
+
+      const timeStamp = Timestamp.now().toMillis();
+      const updatedRunConfig = {
+        ...runConfig,
+        updatedTs: timeStamp,
+      } as SavedRunConfigRecord;
+
+      updatedRunConfig.createdTs = collection.runConfigs?.[runConfig.id]?.createdTs || timeStamp;
+
+      await this.updateRecord(
+        {
+          ...collection,
+          runConfigs: {
+            ...(collection.runConfigs ?? {}),
+            [runConfig.id]: updatedRunConfig,
+          },
+        } as LocalStore.CollectionRecord,
+        collection.id
+      );
+
+      return { success: true, data: { ...runConfig, id: runConfig.id } };
+    } catch (error) {
+      return {
+        success: false,
+        data: null,
+        error: {
+          type: "INTERNAL_SERVER_ERROR",
+          message: "Something went wrong!",
+        },
+      };
+    }
+  }
+
+  async getRunResults(collectionId: RQAPI.ApiClientRecord["collectionId"]): ResponsePromise<RunResult[]> {
+    try {
+      const collection = await this.getCollectionDetails(collectionId);
+
+      if (!collection) {
+        return {
+          success: false,
+          data: null,
+          error: {
+            type: "NOT_FOUND",
+            message: "Collection not found!",
+          },
+        };
+      }
+
+      const runResults = collection.runResults || [];
+      return {
+        success: true,
+        data: runResults,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        data: null,
+        error: {
+          type: "INTERNAL_SERVER_ERROR",
+          message: "Something went wrong!",
+        },
+      };
+    }
+  }
+
+  async addRunResult(
+    collectionId: RQAPI.ApiClientRecord["collectionId"],
+    runResult: RunResult
+  ): ResponsePromise<SavedRunResult> {
+    try {
+      const collection = await this.getCollectionDetails(collectionId);
+
+      if (!collection) {
+        return {
+          success: false,
+          data: null,
+          error: {
+            type: "NOT_FOUND",
+            message: "Collection not found!",
+          },
+        };
+      }
+
+      const resultArray = Array.from(runResult.iterations.values());
+
+      const runResultToSave = {
+        id: this.getNewId(),
+        ...runResult,
+        iterations: resultArray,
+      } as SavedRunResult;
+
+      await this.updateRecord(
+        {
+          ...collection,
+          runResults: [...(collection.runResults || []), runResultToSave],
+        } as LocalStore.CollectionRecord,
+        collection.id
+      );
+
+      return { success: true, data: runResultToSave };
+    } catch (error) {
+      return {
+        success: false,
+        data: null,
+        error: {
+          type: "INTERNAL_SERVER_ERROR",
+          message: "Something went wrong!",
+        },
+      };
+    }
+  }
+
+  async getAllExamples(
+    recordIds: string[]
+  ): Promise<{ success: boolean; data: { examples: RQAPI.ExampleApiRecord[]; failedRecordIds?: string[] } }> {
+    // TODO: Implement this, will be a dummy implementation for local store
     return {
-      success: false,
-      data: null,
-      message: "Not implemented",
+      success: true,
+      data: {
+        examples: [],
+        failedRecordIds: [],
+      },
+    };
+  }
+
+  async createExampleRequest(parentRequestId: string, example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise {
+    const newExample = {
+      ...example,
+      id: this.getNewId(),
+      type: RQAPI.RecordType.EXAMPLE_API,
+      parentRequestId,
+      collectionId: null,
+      deleted: false,
+      createdBy: "",
+      ownerId: "",
+      updatedBy: "",
+      createdTs: Timestamp.now().toMillis(),
+      updatedTs: Timestamp.now().toMillis(),
+    } as RQAPI.ExampleApiRecord;
+
+    await this.queryService.createRecord(newExample);
+    return {
+      success: true,
+      data: newExample,
+    };
+  }
+
+  async updateExampleRequest(example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise {
+    const updatedExample: RQAPI.ExampleApiRecord = {
+      ...example,
+      updatedTs: Timestamp.now().toMillis(),
+    };
+
+    await this.queryService.updateRecord(example.id, updatedExample);
+    return {
+      success: true,
+      data: updatedExample,
+    };
+  }
+
+  async deleteExamples(exampleRecords: RQAPI.ExampleApiRecord[]): Promise<{ success: boolean; message?: string }> {
+    await this.queryService.deleteRecords(exampleRecords.map((example) => example.id));
+    return {
+      success: true,
+      message: "Examples deleted successfully",
     };
   }
 }

@@ -10,6 +10,7 @@ import Editor, { EditorLanguage } from "componentsV2/CodeEditor";
 import "./FixedRequestLogPane.css";
 import { REQUEST_METHOD_COLORS, REQUEST_METHOD_BACKGROUND_COLORS } from "../../../../../../constants";
 import { RequestMethod } from "features/apiClient/types";
+import { shouldRenderPreview } from "utils/CodeEditorUtils";
 
 const { Text } = Typography;
 
@@ -97,6 +98,7 @@ const BodyTabView = ({ body, requestState, timestamp }) => {
 const LogPane = ({ log_id, title, requestState, timestamp, data: request_data }) => {
   const [currentTabIndex, setCurrentTabIndex] = useState(0);
   const { queryParams, headers, body } = request_data;
+  const contentType = headers?.["content-type"] || headers?.["Content-Type"] || "";
 
   const tabs = [
     {
@@ -172,14 +174,20 @@ const LogPane = ({ log_id, title, requestState, timestamp, data: request_data })
       ),
       body: (
         <div className="navigation-panel-wrapper">
-          <Editor
-            scriptId={`${title}-${log_id}`}
-            value={typeof body === "object" ? JSON.stringify(body) : String(body ?? "")}
-            language={EditorLanguage.JSON}
-            isReadOnly
-            isResizable={false}
-            analyticEventProperties={{ source: "traffic_table" }}
-          />
+          {shouldRenderPreview(body, contentType) ? (
+            <Editor
+              scriptId={`${title}-${log_id}`}
+              value={body || ""}
+              language={EditorLanguage.JSON}
+              isReadOnly
+              isResizable={false}
+              analyticEventProperties={{ source: "traffic_table" }}
+            />
+          ) : (
+            <>
+              <span className="binary-data">Preview not available</span>
+            </>
+          )}
         </div>
       ),
     },

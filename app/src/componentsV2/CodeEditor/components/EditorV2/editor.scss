@@ -2,32 +2,66 @@
   overflow: auto;
   height: 100%;
   font-size: var(--requestly-font-size-sm, 12px);
-  border-radius: 4px 4px 0 0;
-  border: 1px solid var(--requestly-color-white-t-10);
-  border-bottom: 0;
 
   .cm-editor {
     height: 100%;
     background: var(--requestly-color-background);
 
     .cm-line {
-      padding-top: 4px;
+      padding-top: 0;
     }
   }
+
+  .cm-gutters {
+    background: transparent;
+  }
+
   .cm-gutter.cm-lineNumbers {
-    width: 44px;
-    background: var(--requestly-color-surface-0);
+    width: auto;
 
     .cm-gutterElement {
       text-align: left;
       font-weight: 500;
-      padding-top: 2px;
+      padding-top: 0px;
+      padding-bottom: 0.3px;
+      display: flex;
+      align-items: center;
     }
   }
 
   .cm-gutter.cm-foldGutter {
-    background: var(--requestly-color-surface-0);
-    padding-top: 2px;
+    padding-top: 0;
+  }
+
+  .cm-gutter-lint {
+    .cm-gutterElement {
+      padding-top: 0;
+      padding-bottom: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    .cm-activeLineGutter {
+      position: static;
+    }
+  }
+
+  .highlight-defined-variable {
+    color: var(--requestly-color-primary-text) !important;
+    cursor: pointer;
+  }
+
+  .highlight-defined-variable * {
+    color: var(--requestly-color-primary-text) !important;
+  }
+
+  .highlight-undefined-variable {
+    color: var(--requestly-color-error-text) !important;
+    cursor: pointer;
+  }
+
+  .highlight-undefined-variable * {
+    color: var(--requestly-color-error-text) !important;
   }
 }
 

@@ -7,6 +7,9 @@ import {
   BearerTokenAuthorizationConfig,
 } from "./screens/apiClient/components/views/components/request/components/AuthorizationView/types/AuthConfig";
 import { ErroredRecord } from "./helpers/modules/sync/local/services/types";
+import { ApiClientFile, FileId } from "./store/apiClientFilesStore";
+
+export type ExecutionId = string;
 
 export enum RequestMethod {
   GET = "GET",
@@ -39,6 +42,15 @@ export interface KeyValuePair {
   value: string;
   isEnabled: boolean;
   type?: string; // added for special identifiers like auth
+  description?: string;
+  dataType?: KeyValueDataType;
+}
+
+export enum KeyValueDataType {
+  STRING = "string",
+  NUMBER = "number",
+  INTEGER = "integer",
+  BOOLEAN = "boolean",
 }
 
 export enum KeyValueFormType {
@@ -65,6 +77,7 @@ export enum BulkActions {
   EXPORT = "EXPORT",
   EXPORT_REQUESTLY = "EXPORT_REQUESTLY",
   EXPORT_POSTMAN = "EXPORT_POSTMAN",
+  EXPORT_OPENAPI = "EXPORT_OPENAPI",
   SELECT_ALL = "SELECT_ALL",
 }
 
@@ -73,6 +86,7 @@ export enum ApiClientImporterType {
   POSTMAN = "POSTMAN",
   BRUNO = "BRUNO",
   CURL = "CURL",
+  OPENAPI = "OPENAPI",
 }
 
 export type CollectionVariableMap = Record<string, { variables: EnvironmentVariables }>;
@@ -81,20 +95,34 @@ export namespace RQAPI {
   export type AnalyticsEventSource =
     | "home_screen"
     | "collection_row"
+    | "example_row"
     | "collection_list_empty_state"
     | "api_client_sidebar_header"
-    | "api_client_sidebar";
+    | "api_client_sidebar"
+    | "api_client_home";
 
   export enum RecordType {
     API = "api",
     COLLECTION = "collection",
     ENVIRONMENT = "environment",
+    EXAMPLE_API = "example_api",
   }
 
   export enum ScriptType {
     PRE_REQUEST = "preRequest",
     POST_RESPONSE = "postResponse",
   }
+
+  /* kept string here as backward compability for already generated uuids saved in firebase, 
+    for new request number should be data-type 
+  */
+  export type PathVariable = {
+    id: number | string;
+    key: string;
+    value: string;
+    description?: string;
+    dataType?: KeyValueDataType;
+  };
 
   export type RequestBody = RequestJsonBody | RequestRawBody | RequestFormBody | MultipartFormBody; // in case of form data, body will be key-value pairs
   export type RequestJsonBody = string;
@@ -110,7 +138,7 @@ export namespace RQAPI {
     value: string | MultipartFileValue[];
   };
 
-  type MultipartFileValue = {
+  export type MultipartFileValue = {
     id: string; // file id for each multipart key value pair
     name: string;
     path: string;
@@ -136,6 +164,7 @@ export namespace RQAPI {
   export type HttpRequest = {
     url: string;
     queryParams: KeyValuePair[];
+    pathVariables?: PathVariable[];
     method: RequestMethod;
     headers: KeyValuePair[];
     body?: RequestBody;
@@ -182,6 +211,7 @@ export namespace RQAPI {
       postResponse: string;
     };
     auth: Auth;
+    examples?: ExampleApiRecord[];
   };
 
   export enum ApiEntryType {
@@ -222,6 +252,7 @@ export namespace RQAPI {
     name: Error["name"];
     reason?: string;
     message: Error["message"];
+    stack?: Error["stack"];
   };
 
   export type ExecutionWarning = {
@@ -231,11 +262,13 @@ export namespace RQAPI {
 
   export type ExecutionResult =
     | {
+        executionId: ExecutionId;
         status: ExecutionStatus.SUCCESS;
         executedEntry: ApiEntry;
         warning?: ExecutionWarning;
       }
     | {
+        executionId: ExecutionId;
         status: ExecutionStatus.ERROR;
         executedEntry: ApiEntry;
         error: ExecutionError;
@@ -243,12 +276,14 @@ export namespace RQAPI {
 
   export type RerunResult =
     | {
+        executionId: ExecutionId;
         status: ExecutionStatus.SUCCESS;
         artifacts: {
           testResults: TestResult[];
         };
       }
     | {
+        executionId: ExecutionId;
         status: ExecutionStatus.ERROR;
         error: ExecutionError;
       };
@@ -260,6 +295,7 @@ export namespace RQAPI {
       postResponse: string;
     };
     variables: Omit<EnvironmentVariables, "localValue">;
+    variablesOrder?: string[]; // Array of variable keys in display order
     auth: Auth;
   }
 
@@ -268,7 +304,8 @@ export namespace RQAPI {
     name: string;
     description?: string;
     collectionId: string | null;
-    isExample?: boolean;
+    rank?: string;
+    isExample?: boolean; // this is to denote sample entities not `example` api records
     ownerId: string;
     deleted: boolean;
     createdBy: string;
@@ -277,27 +314,44 @@ export namespace RQAPI {
     updatedTs: number;
   }
 
-  export interface BaseApiRecord extends RecordMetadata {
-    type: RecordType.API;
-  }
-
   export interface CollectionRecord extends RecordMetadata {
     type: RecordType.COLLECTION;
     data: Collection;
   }
 
-  export type ApiRecord = {
+  export interface ApiRecord extends RecordMetadata {
     type: RecordType.API;
     data: ApiEntry;
-  } & BaseApiRecord;
+  }
 
   export type HttpApiRecord = ApiRecord & { data: HttpApiEntry };
 
   export type GraphQLApiRecord = ApiRecord & { data: GraphQLApiEntry };
 
-  export type ApiClientRecord = ApiRecord | CollectionRecord;
+  export type ExampleApiRecord = RecordMetadata & {
+    type: RecordType.EXAMPLE_API;
+    parentRequestId: string;
+    data: ApiEntry;
+  };
 
-  export type ApiClientRecordPromise = Promise<{ success: boolean; data: ApiClientRecord; message?: string }>;
+  export type HttpExampleApiRecord = ExampleApiRecord & { data: HttpApiEntry };
+
+  export type GraphQLExampleApiRecord = ExampleApiRecord & { data: GraphQLApiEntry };
+
+  export type ApiClientRecord = ApiRecord | CollectionRecord | ExampleApiRecord;
+
+  export type ApiClientRecordPromise = Promise<
+    | {
+        success: true;
+        data: ApiClientRecord;
+        message?: string;
+      }
+    | {
+        success: false;
+        data: null;
+        message?: string;
+      }
+  >;
 
   export type RecordsPromise = Promise<{
     success: boolean;
@@ -313,18 +367,22 @@ export namespace RQAPI {
     MISSING_FILE = "missing_file",
   }
 
-  export type RunOrder = ApiClientRecord["id"][];
+  export type OrderedRequest = { record: ApiRecord; isSelected: boolean };
+
+  export type OrderedRequests = OrderedRequest[];
+
+  export type RunOrder = { id: ApiRecord["id"]; isSelected: boolean }[];
 
   export type RunConfig = {
     id: string;
     runOrder: RunOrder;
     iterations: number;
     delay: number;
-
-    // TODO: add more as we go
-
-    createdTs: number;
-    updatedTs: number;
+    dataFile:
+      | (Omit<ApiClientFile, "isFileValid"> & {
+          id: FileId;
+        })
+      | null;
   };
 }
 

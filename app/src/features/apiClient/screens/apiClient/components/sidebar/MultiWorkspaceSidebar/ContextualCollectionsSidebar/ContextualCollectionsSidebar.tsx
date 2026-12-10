@@ -1,28 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApiClientMultiWorkspaceView } from "features/apiClient/store/multiWorkspaceView/multiWorkspaceView.store";
+import { useGetAllSelectedWorkspaces } from "features/apiClient/slices/workspaceView/hooks";
 import { BulkActions, RQAPI } from "features/apiClient/types";
 import { useRBAC } from "features/rbac";
-import { DndProvider } from "react-dnd";
 import { SidebarListHeader } from "../../components/sidebarListHeader/SidebarListHeader";
-import { HTML5Backend } from "react-dnd-html5-backend";
-import { ContextId } from "features/apiClient/contexts/contextId.context";
-import { WorkspaceProvider } from "../WorkspaceProvider/WorkspaceProvider";
 import ActionMenu, { ActionMenuProps } from "../../components/collectionsList/BulkActionsMenu";
 import { toast } from "utils/Toast";
-import {
-  ApiClientFeatureContext,
-  apiClientFeatureContextProviderStore,
-} from "features/apiClient/store/apiClientFeatureContext/apiClientFeatureContext.store";
 import { MoveToCollectionModal } from "../../../modals/MoveToCollectionModal/MoveToCollectionModal";
 import { getProcessedRecords } from "features/apiClient/commands/utils";
-import { getApiClientFeatureContext } from "features/apiClient/commands/store.utils";
-import { duplicateRecords } from "features/apiClient/commands/records/duplicateRecords.command";
+import {
+  ApiClientFeatureContext,
+  duplicateRecords,
+  getApiClientFeatureContext,
+  WorkspaceInfo,
+} from "features/apiClient/slices";
 import { ApiClientExportModal } from "../../../modals/exportModal/ApiClientExportModal";
-import { captureException } from "backend/apiClient/utils";
 import { DeleteApiRecordModal } from "../../../modals";
 import { ContextualCollectionsList } from "./CollectionsList/ContextualCollectionsList";
 import { PostmanExportModal } from "../../../modals/postmanCollectionExportModal/PostmanCollectionExportModal";
+import { WorkspaceProvider } from "../WorkspaceProvider/WorkspaceProvider";
+import { WorkspaceIdContextProvider } from "features/apiClient/common/WorkspaceProvider";
 import "./contextualCollectionsSidebar.scss";
+import { ErrorSeverity } from "errors/types";
+import { NativeError } from "errors/NativeError";
 
 export const ContextualCollectionsSidebar: React.FC<{
   onNewClick: (src: RQAPI.AnalyticsEventSource, recordType: RQAPI.RecordType) => Promise<void>;
@@ -30,7 +29,7 @@ export const ContextualCollectionsSidebar: React.FC<{
 }> = ({ onNewClick, recordTypeToBeCreated }) => {
   const { validatePermission } = useRBAC();
   const { isValidPermission } = validatePermission("api_client_request", "create");
-  const selectedWorkspaces = useApiClientMultiWorkspaceView((s) => s.selectedWorkspaces);
+  const selectedWorkspaces = useGetAllSelectedWorkspaces();
 
   const [searchValue, setSearchValue] = useState("");
   const [showSelection, setShowSelection] = useState(false);
@@ -41,15 +40,15 @@ export const ContextualCollectionsSidebar: React.FC<{
   const [isMoveCollectionModalOpen, setIsMoveCollectionModalOpen] = useState(false);
 
   const [selectedRecordsInSingleContext, setSelectedRecordsInSingleContext] = useState<
-    [string | undefined, RQAPI.ApiClientRecord[]]
-  >([undefined, []]);
+    [WorkspaceInfo["id"], RQAPI.ApiClientRecord[]]
+  >([null, []]);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isPostmanExportModalOpen, setIsPostmanExportModalOpen] = useState(false);
 
   const [recordsToBeDeleted, setRecordsToBeDeleted] = useState<{
     records: RQAPI.ApiClientRecord[];
-    context: ApiClientFeatureContext;
-  } | null>({ context: null, records: [] });
+    context: ApiClientFeatureContext | undefined;
+  }>({ context: undefined, records: [] });
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   const handleRecordsToBeDeleted = useCallback((records: RQAPI.ApiClientRecord[], context: ApiClientFeatureContext) => {
@@ -58,23 +57,18 @@ export const ContextualCollectionsSidebar: React.FC<{
   }, []);
 
   const selectedRecordsAcrossWorkspaces = useRef<{
-    [contextId: string]:
-      | undefined
-      | {
-          recordIds: Set<string>;
-          isAllRecordsSelected: boolean;
-        };
-  } | null>(null);
+    [key: WorkspaceInfo["id"]]: { recordIds: Set<string>; isAllRecordsSelected: boolean };
+  }>({});
 
   useEffect(() => {
     if (!selectedRecordsAcrossWorkspaces.current) {
       selectedRecordsAcrossWorkspaces.current = {};
     }
 
-    selectedWorkspaces.forEach((workspaceStore) => {
-      const prevState = selectedRecordsAcrossWorkspaces.current[workspaceStore.getState()?.id];
+    selectedWorkspaces.forEach((workspace) => {
+      const prevState = selectedRecordsAcrossWorkspaces.current[workspace.id];
       if (!prevState) {
-        selectedRecordsAcrossWorkspaces.current[workspaceStore.getState()?.id] = {
+        selectedRecordsAcrossWorkspaces.current[workspace.id] = {
           recordIds: new Set(),
           isAllRecordsSelected: false,
         };
@@ -102,7 +96,7 @@ export const ContextualCollectionsSidebar: React.FC<{
       selectedRecordsAcrossWorkspaces.current[contextId].recordIds = recordIds;
 
       const isAll = Object.values(selectedRecordsAcrossWorkspaces.current ?? {}).every((value) => {
-        return value.isAllRecordsSelected;
+        return value?.isAllRecordsSelected;
       });
 
       setIsAllRecordsSelected(isAll);
@@ -118,7 +112,7 @@ export const ContextualCollectionsSidebar: React.FC<{
   );
 
   const deselect = useCallback(() => {
-    selectedRecordsAcrossWorkspaces.current = null;
+    selectedRecordsAcrossWorkspaces.current = {};
     setSelectAll({ value: false, takeAction: true });
     setIsAllRecordsSelected(false);
     setIsSelectionAcrossWorkspaces(false);
@@ -131,16 +125,23 @@ export const ContextualCollectionsSidebar: React.FC<{
 
   const handleDuplicateRecords = useCallback(async () => {
     try {
-      const promises = Object.entries(selectedRecordsAcrossWorkspaces.current).map(([ctxId, value]) => {
+      const promises = Object.entries(selectedRecordsAcrossWorkspaces.current).map(async ([ctxId, value]) => {
         const context = getApiClientFeatureContext(ctxId);
-        return duplicateRecords(context, { recordIds: value.recordIds });
+        return context.store
+          .dispatch(
+            duplicateRecords({
+              recordIds: value?.recordIds,
+              repository: context.repositories.apiClientRecordsRepository,
+            }) as any
+          )
+          .unwrap();
       });
 
       // TODO: TBD, what to do in partial fail cases?
       await Promise.all(promises);
       deselect();
     } catch (error) {
-      captureException(error);
+      throw NativeError.fromError(error).setShowBoundary(true).setSeverity(ErrorSeverity.ERROR);
     }
   }, [deselect]);
 
@@ -148,14 +149,14 @@ export const ContextualCollectionsSidebar: React.FC<{
     setIsDeleteModalOpen(true);
   }, [setIsDeleteModalOpen]);
 
-  const getSelectedRecordsInSingleContext: () => [string | undefined, RQAPI.ApiClientRecord[]] = useCallback(() => {
+  const getSelectedRecordsInSingleContext: () => [WorkspaceInfo["id"], RQAPI.ApiClientRecord[]] = useCallback(() => {
     const workspacesWithSelectedRecords = Object.entries(selectedRecordsAcrossWorkspaces.current ?? {}).filter(
       ([ctxId, value]) => value.recordIds.size > 0
     );
 
     if (workspacesWithSelectedRecords.length === 1) {
       const [ctxId, value] = workspacesWithSelectedRecords[0];
-      return [ctxId, getProcessedRecords(ctxId, value.recordIds)];
+      return [ctxId, getProcessedRecords(ctxId, value?.recordIds)];
     }
 
     return [undefined, []];
@@ -225,7 +226,10 @@ export const ContextualCollectionsSidebar: React.FC<{
 
   const onDeleteModalClose = useCallback(() => {
     deselect();
-    setRecordsToBeDeleted(null);
+    setRecordsToBeDeleted({
+      context: undefined,
+      records: [],
+    });
     setIsDeleteModalOpen(false);
   }, [deselect]);
 
@@ -245,7 +249,7 @@ export const ContextualCollectionsSidebar: React.FC<{
     records: RQAPI.ApiClientRecord[];
   }[] => {
     const recordsWithContext = Object.entries(selectedRecordsAcrossWorkspaces.current ?? {}).map(([ctxId, value]) => {
-      const context = apiClientFeatureContextProviderStore.getState().getContext(ctxId);
+      const context = getApiClientFeatureContext(ctxId);
       return {
         context,
         // TODO: check why some records are undefind
@@ -271,52 +275,47 @@ export const ContextualCollectionsSidebar: React.FC<{
 
   return (
     <>
-      <DndProvider backend={HTML5Backend}>
-        <div className="api-client-sidebar-header-container">
-          <SidebarListHeader
-            onSearch={setSearchValue}
-            multiSelectOptions={multiSelectOptions}
-            newRecordActionOptions={{
-              showNewRecordAction: isValidPermission,
-              onNewRecordClick: onNewClick,
-            }}
+      <div className="api-client-sidebar-header-container">
+        <SidebarListHeader
+          onSearch={setSearchValue}
+          multiSelectOptions={multiSelectOptions}
+          newRecordActionOptions={{
+            showNewRecordAction: isValidPermission,
+            onNewRecordClick: onNewClick,
+          }}
+        />
+
+        {showSelection && (
+          <ActionMenu
+            isAllRecordsSelected={isAllRecordsSelected}
+            toggleSelection={toggleMultiSelect}
+            bulkActionsHandler={onBulkActionClick}
+            disabledActions={disabledActions}
           />
+        )}
+      </div>
 
-          {showSelection && (
-            <ActionMenu
-              isAllRecordsSelected={isAllRecordsSelected}
-              toggleSelection={toggleMultiSelect}
-              bulkActionsHandler={onBulkActionClick}
-              disabledActions={disabledActions}
-            />
-          )}
-        </div>
-
-        <div className="multi-view-collections-sidebar">
-          {selectedWorkspaces.map((workspace) => {
-            const workspaceId = workspace.getState().id;
-
-            return (
-              <WorkspaceProvider key={workspaceId} workspaceId={workspaceId}>
-                <ContextualCollectionsList
-                  selectAll={selectAll}
-                  showSelection={showSelection}
-                  handleShowSelection={handleShowSelection}
-                  searchValue={searchValue}
-                  onNewClick={onNewClick}
-                  recordTypeToBeCreated={recordTypeToBeCreated}
-                  handleRecordSelection={handleRecordSelection}
-                  handleRecordsToBeDeleted={handleRecordsToBeDeleted}
-                />
-              </WorkspaceProvider>
-            );
-          })}
-        </div>
-      </DndProvider>
+      <div className="multi-view-collections-sidebar">
+        {selectedWorkspaces.map((workspace) => {
+          return (
+            <WorkspaceProvider key={workspace.id} workspaceId={workspace.id}>
+              <ContextualCollectionsList
+                selectAll={selectAll}
+                showSelection={showSelection}
+                handleShowSelection={handleShowSelection}
+                searchValue={searchValue}
+                onNewClick={onNewClick}
+                recordTypeToBeCreated={recordTypeToBeCreated}
+                handleRecordSelection={handleRecordSelection}
+                handleRecordsToBeDeleted={handleRecordsToBeDeleted}
+              />
+            </WorkspaceProvider>
+          );
+        })}
+      </div>
 
       {isMoveCollectionModalOpen ? (
-        // TODO: TBD on modals
-        <ContextId id={selectedRecordsInSingleContext[0]}>
+        <WorkspaceIdContextProvider id={selectedRecordsInSingleContext[0] ?? null}>
           <MoveToCollectionModal
             isBulkActionMode={showSelection}
             recordsToMove={selectedRecordsInSingleContext[1]}
@@ -325,7 +324,7 @@ export const ContextualCollectionsSidebar: React.FC<{
               setIsMoveCollectionModalOpen(false);
             }}
           />
-        </ContextId>
+        </WorkspaceIdContextProvider>
       ) : null}
 
       {isExportModalOpen ? (

@@ -1,22 +1,53 @@
-import { ScopedVariables } from "features/apiClient/helpers/variableResolver/variable-resolver";
-import { useQueryParamStore } from "features/apiClient/hooks/useQueryParamStore";
-import { extractQueryParams, queryParamsToURLString } from "features/apiClient/screens/apiClient/utils";
-import { KeyValuePair } from "features/apiClient/types";
+import { useScopedVariables } from "features/apiClient/helpers/variableResolver/variable-resolver";
+import {
+  extractPathVariablesFromUrl,
+  extractQueryParams,
+  queryParamsToURLString,
+  parseCurlRequest,
+} from "features/apiClient/screens/apiClient/utils";
+import { KeyValuePair, RQAPI } from "features/apiClient/types";
 import { useCallback, memo } from "react";
 import { ApiClientUrl } from "../../../components/request/components/ApiClientUrl/ApiClientUrl";
+import { BufferedHttpRecordEntity } from "features/apiClient/slices/entities";
+import { useApiClientSelector } from "features/apiClient/slices/hooks/base.hooks";
 
 interface ApiClientUrlProps {
-  url: string;
-  currentEnvironmentVariables: ScopedVariables;
+  entity: BufferedHttpRecordEntity;
   onEnterPress: (e: KeyboardEvent) => void;
   onUrlChange: (value: string, finalParams: KeyValuePair[]) => void;
+  onCurlImport?: (request: RQAPI.Request) => void;
 }
 
-const HttpApiClientUrl = ({ url, currentEnvironmentVariables, onEnterPress, onUrlChange }: ApiClientUrlProps) => {
-  const [queryParams, setQueryParams] = useQueryParamStore((state) => [state.queryParams, state.setQueryParams]);
+const HttpApiClientUrl = ({ entity, onEnterPress, onUrlChange, onCurlImport }: ApiClientUrlProps) => {
+  const url = useApiClientSelector((s) => entity.getUrl(s));
+  const queryParams = useApiClientSelector((s) => entity.getQueryParams(s));
+  const currentEnvironmentVariables = useScopedVariables(entity.meta.referenceId);
+
+  const handlePaste = useCallback(
+    (e: ClipboardEvent, pastedText: string) => {
+      let requestFromPaste;
+      try {
+        requestFromPaste = parseCurlRequest(pastedText);
+      } catch (error) {
+        requestFromPaste = null;
+      }
+
+      if (requestFromPaste?.url) {
+        if (onCurlImport) {
+          e.preventDefault();
+          onCurlImport(requestFromPaste);
+        }
+      }
+    },
+    [onCurlImport]
+  );
 
   const handleUrlChange = useCallback(
     (value: string) => {
+      // Regular URL handling
+      const pathVariables = extractPathVariablesFromUrl(value);
+      entity.reconcilePathKeys(pathVariables);
+
       const paramsFromUrl = extractQueryParams(value);
       const finalParams = [];
 
@@ -40,18 +71,20 @@ const HttpApiClientUrl = ({ url, currentEnvironmentVariables, onEnterPress, onUr
         }
       }
 
-      setQueryParams(finalParams);
+      entity.setQueryParams(finalParams);
       onUrlChange(value, finalParams);
     },
-    [onUrlChange, queryParams, setQueryParams]
+    [entity, onUrlChange, queryParams]
   );
 
   return (
     <ApiClientUrl
       url={queryParamsToURLString(queryParams, url)}
+      placeholder="Enter or paste HTTP URL or cURL command"
       currentEnvironmentVariables={currentEnvironmentVariables}
       onEnterPress={onEnterPress}
       onUrlChange={handleUrlChange}
+      onPaste={handlePaste}
     />
   );
 };

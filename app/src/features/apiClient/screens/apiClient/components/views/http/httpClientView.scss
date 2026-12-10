@@ -39,6 +39,7 @@
 }
 
 .http-client-view {
+  height: 100%;
   // HEADER URL AND METHOD SELECTOR
   .api-client-header__url {
     .api-client-url-container {
@@ -69,10 +70,37 @@
     }
   }
 
-  //TABS
+  .params-table-title {
+    color: var(--requestly-color-text-subtle);
+    font-size: var(--requestly-font-size-sm, 12px);
+    font-weight: var(--requestly-font-weight-medium);
+    margin-bottom: var(--requestly-space-3);
+  }
+
   .api-request-tabs.ant-tabs.ant-tabs-small {
     .ant-tabs-content-holder {
-      padding: 12px 16px;
+      padding: 6px;
+    }
+
+    &.active-tab-query_params,
+    &.active-tab-headers {
+      .ant-tabs-content-holder {
+        padding: 0;
+      }
     }
   }
+
+  .non-scrollable-tab-content {
+    height: 100%;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+.send-disabled-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
 }

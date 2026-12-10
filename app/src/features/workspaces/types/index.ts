@@ -1,5 +1,5 @@
 export interface Workspace {
-  id: string;
+  id: string | null; // null for personal workspace
   name: string;
   accessCount?: number;
   adminCount?: any;
@@ -26,6 +26,8 @@ export interface Workspace {
     groupId: string;
     subGroupId: string | null;
   };
+
+  migratedToArc?: boolean;
 }
 
 export enum WorkspaceType {

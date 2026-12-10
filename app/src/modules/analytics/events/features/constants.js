@@ -191,6 +191,14 @@ export const API_CLIENT = {
   EXPORT_COLLECTIONS_FAILED: "api_client_export_collections_failed",
   EXPORT_COLLECTIONS_SUCCESSFUL: "api_client_export_collections_successful",
   EXPORT_COLLECTIONS_STARTED: "api_client_export_collections_started",
+  EXPORT_WORKSPACE_STARTED: "api_client_export_workspace_started",
+  EXPORT_WORKSPACE_SUCCESSFUL: "api_client_export_workspace_successful",
+  EXPORT_WORKSPACE_FAILED: "api_client_export_workspace_failed",
+  MIGRATION_BLOCK_SCREEN_SHOWN: "api_client_migration_block_screen_shown",
+  MIGRATION_BLOCK_SCREEN_CTA_CLICKED: "api_client_migration_block_screen_cta_clicked",
+  MIGRATION_BLOCK_SCREEN_DISMISSED: "api_client_migration_block_screen_dismissed",
+  MIGRATION_BLOCK_SCREEN_REPORT_LINK_CLICKED: "api_client_migration_block_screen_report_link_clicked",
+  MIGRATION_BLOCK_SCREEN_TROUBLESHOOTING_OPENED: "api_client_migration_block_screen_troubleshooting_opened",
   IMPORT_COLLECTIONS_CLICKED: "api_client_import_collections_clicked",
   IMPORT_COLLECTIONS_FAILED: "api_client_import_collections_failed",
   IMPORT_COLLECTIONS_SUCCESSFUL: "api_client_import_collections_successful",
@@ -258,18 +266,54 @@ export const API_CLIENT = {
   // Environment & Variables
   ENVIRONMENT_CLICKED: "api_client_new_environment_clicked",
   VARIABLES_UPDATED: "api_client_variables_updated",
+  VARIABLE_CREATED: "api_client_variable_created",
   ENVIRONMENT_SWITCHED: "api_client_environment_switched",
   ENVIRONMENT_RENAMED: "api_client_environment_renamed",
   ENVIRONMENT_DUPLICATED: "api_client_environment_duplicated",
   ENVIRONMENT_EXPORTED: "api_client_environment_exported",
   ENVIRONMENT_DELETED: "api_client_environment_deleted",
 
+  // Process File
+  POSTMAN_UNSUPPORTED_FEATURES: "api_client_postman_unsupported_features_detected",
   // Import Data
   IMPORT_STARTED: "api_client_import_started",
   IMPORT_DATA_PARSED: "api_client_import_requests_parsed",
   IMPORT_DATA_FAILED: "api_client_import_requests_parsing_failed",
   IMPORT_SUCCESS: "api_client_import_success",
   IMPORT_FAILED: "api_client_import_failed",
+
+  // Collection Runner
+  COLLECTION_RUN_STARTED: "api_client_collection_run_started",
+  COLLECTION_RUN_STOPPED: "api_client_collection_run_stopped",
+  COLLECTION_RUN_HISTORY_VIEWED: "api_client_collection_run_history_viewed",
+  COLLECTION_RUN_SAVE_HISTORY_FAILED: "api_client_collection_run_save_history_failed",
+  COLLECTION_RUNNER_VIEWED: "api_client_collection_runner_viewed",
+  COLLECTION_RUNNER_CONFIG_SAVED: "api_client_collection_runner_config_saved",
+  COLLECTION_RUNNER_CONFIG_SAVE_FAILED: "api_client_collection_runner_config_save_failed",
+
+  // Tests Autogeneration
+  TEST_GENERATION_STARTED: "api_client_test_generation_started",
+  TEST_GENERATION_COMPLETED: "api_client_test_generation_completed",
+  TEST_GENERATION_FAILED: "api_client_test_generation_failed",
+
+  //Data-File Support for Collection Runner
+  COLLECTION_RUNNER_SELECT_FILE_CLICKED: "api_client_collection_runner_select_file_clicked",
+  COLLECTION_RUNNER_FILE_PARSED: "api_client_collection_runner_file_parsed",
+  COLLECTION_RUNNER_FILE_PARSE_FAILED: "api_client_collection_runner_file_parse_failed",
+  COLLECTION_RUNNER_FILE_RECORD_LIMIT_EXCEEDED: "api_client_collection_runner_file_record_limit_exceeded",
+  COLLECTION_RUNNER_TRUNCATED_FILE_USED: "api_client_collection_runner_truncated_file_used",
+  COLLECTION_RUNNER_FILE_CLEARED: "api_client_collection_runner_file_cleared",
+  AI_GENERATE_TESTS_BTN_CLICKED: "ai_generate_tests_btn_clicked",
+  AI_GENERATE_TESTS_POPOVER_GENERATE_CLICKED: "ai_generate_tests_popover_generate_clicked",
+  AI_GENERATE_TESTS_FAILED: "ai_generate_tests_failed",
+  AI_GENERATE_TESTS_SUCCESSFUL: "ai_generate_tests_successful",
+  AI_ERROR_SHOWN: "ai_error_shown",
+  AI_GENERATE_TESTS_EDIT_PROMPT_CLICKED: "ai_generate_tests_edit_prompt_clicked",
+  AI_GENERATE_TESTS_REJECT_ALL_CLICKED: "ai_generate_tests_reject_all_clicked",
+  AI_GENERATE_TESTS_ACCEPT_ALL_CLICKED: "ai_generate_tests_accept_all_clicked",
+  AI_GENERATE_TESTS_ACCEPT_CLICKED: "ai_generate_tests_accept_clicked",
+  AI_GENERATE_TESTS_REJECT_CLICKED: "ai_generate_tests_reject_clicked",
+  AI_GENERATION_REVIEW_COMPLETED: "ai_generation_review_completed",
 };
 
 export const REDIRECT_DESTINATION_OPTION = {

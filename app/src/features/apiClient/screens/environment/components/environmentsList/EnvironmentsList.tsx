@@ -10,21 +10,19 @@ import { ApiClientExportModal } from "features/apiClient/screens/apiClient/compo
 import { PostmanEnvironmentExportModal } from "features/apiClient/screens/apiClient/components/modals/postmanEnvironmentExportModal/PostmanEnvironmentExportModal";
 import { EnvironmentData } from "backend/environment/types";
 import { useRBAC } from "features/rbac";
-import { useAPIEnvironment } from "features/apiClient/store/apiRecords/ApiRecordsContextProvider";
-import {
-  parseEnvironmentsStore,
-  parseEnvironmentState,
-  parseEnvironmentStore,
-} from "features/apiClient/commands/environments/utils";
+import { useGlobalEnvironment, useAllEnvironments } from "features/apiClient/slices/environments/environments.hooks";
 import "./environmentsList.scss";
 import { ApiClientSidebarTabKey } from "features/apiClient/screens/apiClient/components/sidebar/SingleWorkspaceSidebar/SingleWorkspaceSidebar";
+import { EmptyEnvironmentsCreateCard } from "features/apiClient/screens/apiClient/components/sidebar/components/EmptyEnvironmentsCreateCard/EmptyEnvironmentsCreateCard";
+import { Conditional } from "components/common/Conditional";
+import { useWorkspaceId } from "features/apiClient/common/WorkspaceProvider";
+import { parseEnvironmentEntityToData } from "features/apiClient/slices/environments/utils";
 
 export const EnvironmentsList = () => {
-  const [globalEnvironment, nonGlobalEnvironments, getEnvironment] = useAPIEnvironment((s) => [
-    s.globalEnvironment,
-    s.environments,
-    s.getEnvironment,
-  ]);
+  const workspaceId = useWorkspaceId();
+  const globalEnvironment = useGlobalEnvironment();
+  const allEnvironments = useAllEnvironments();
+  const nonGlobalEnvironments = allEnvironments.filter((env) => env.id !== globalEnvironment.id);
 
   const [searchValue, setSearchValue] = useState("");
   const [environmentsToExport, setEnvironmentsToExport] = useState<EnvironmentData[]>([]);
@@ -34,9 +32,20 @@ export const EnvironmentsList = () => {
   const { validatePermission } = useRBAC();
   const { isValidPermission } = validatePermission("api_client_environment", "update");
 
+  const getEnvironment = useCallback(
+    (id: string) => {
+      if (id === globalEnvironment.id) {
+        return globalEnvironment;
+      }
+
+      return allEnvironments.find((env) => env.id === id);
+    },
+    [globalEnvironment, allEnvironments]
+  );
+
   const filteredEnvironments = useMemo(() => {
-    const globalEnv = parseEnvironmentStore(globalEnvironment);
-    const parsedEnvs = parseEnvironmentsStore(nonGlobalEnvironments);
+    const globalEnv = parseEnvironmentEntityToData(globalEnvironment);
+    const parsedEnvs = nonGlobalEnvironments.map(parseEnvironmentEntityToData);
 
     return [
       globalEnv,
@@ -50,12 +59,11 @@ export const EnvironmentsList = () => {
 
   const handleExportEnvironments = useCallback(
     (environment: { id: string; name: string }, exportType: ExportType) => {
-      const environmentState = getEnvironment(environment.id);
-      if (!environmentState) {
+      const environmentEntity = getEnvironment(environment.id);
+      if (!environmentEntity) {
         throw new Error("Environment not found!");
       }
-      const variables = parseEnvironmentState(environmentState).variables;
-      setEnvironmentsToExport([{ ...environment, variables }]);
+      setEnvironmentsToExport([parseEnvironmentEntityToData(environmentEntity)]);
 
       switch (exportType) {
         case ExportType.REQUESTLY:
@@ -70,6 +78,9 @@ export const EnvironmentsList = () => {
     },
     [getEnvironment]
   );
+
+  const showEmptyCreateCard =
+    searchValue.length === 0 && nonGlobalEnvironments.length === 0 && !isRecordBeingCreated && isValidPermission;
 
   return (
     <div style={{ height: "inherit" }}>
@@ -88,12 +99,13 @@ export const EnvironmentsList = () => {
             <ListEmptySearchView message="No environments found. Try searching with a different name" />
           ) : (
             <>
-              {filteredEnvironments.map((environment) =>
-                isGlobalEnvironment(environment.id) ? (
+              {filteredEnvironments.map((environment) => {
+                return isGlobalEnvironment(environment.id) ? (
                   <EnvironmentsListItem
                     key={environment.id}
                     environmentId={environment.id}
                     isReadOnly={!isValidPermission}
+                    isGlobal={true}
                   />
                 ) : (
                   <EnvironmentsListItem
@@ -101,9 +113,13 @@ export const EnvironmentsList = () => {
                     environmentId={environment.id}
                     isReadOnly={!isValidPermission}
                     onExportClick={handleExportEnvironments}
+                    isGlobal={false}
                   />
-                )
-              )}
+                );
+              })}
+              <Conditional condition={showEmptyCreateCard}>
+                <EmptyEnvironmentsCreateCard workspaceId={workspaceId} isValidPermission={isValidPermission} />
+              </Conditional>
               <div className="mt-8">
                 {isRecordBeingCreated === RQAPI.RecordType.ENVIRONMENT && (
                   <SidebarPlaceholderItem name="New Environment" />

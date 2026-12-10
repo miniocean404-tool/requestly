@@ -23,6 +23,7 @@ import {
 } from "features/apiClient/screens/environment/analytics";
 import { captureException, patchMissingIdInVariables } from "backend/apiClient/utils";
 import { isGlobalEnvironment } from "features/apiClient/screens/environment/utils";
+import { NativeError } from "errors/NativeError";
 
 const db = getFirestore(firebaseApp);
 
@@ -62,7 +63,7 @@ export const getEnvironment = async (id: string, ownerId: string): Promise<Envir
 export const updateEnvironmentInDB = async (
   ownerId: string,
   environmentId: string,
-  updates: Partial<Pick<EnvironmentData, "name" | "variables">>
+  updates: Partial<Pick<EnvironmentData, "name" | "variables" | "variablesOrder">>
 ) => {
   if (updates.variables) {
     // Transform variables to the required format if present
@@ -100,7 +101,7 @@ export const attachEnvironmentVariableListener = (
   environmentId: string,
   callback: (newVariables: EnvironmentData) => void
 ) => {
-  if (!ownerId) {
+  if (!ownerId || !environmentId) {
     return () => {};
   }
 
@@ -176,7 +177,7 @@ export const fetchAllEnvironmentDetails = async (ownerId: string) => {
 
     return environmentDetails;
   } catch (e) {
-    captureException(e);
+    throw new Error(e.message);
   }
 };
 
@@ -187,12 +188,26 @@ export const duplicateEnvironmentInDB = async (
 ) => {
   const environmentToDuplicate = allEnvironmentData[environmentId];
   if (!environmentToDuplicate) {
-    return;
+    throw new NativeError("Environment to duplicate not found").addContext({
+      ownerId,
+      environmentId,
+    });
   }
 
   const newEnvironment = await createNonGlobalEnvironmentInDB(ownerId, `${environmentToDuplicate.name} Copy`);
-  return updateEnvironmentInDB(ownerId, newEnvironment.id, { variables: environmentToDuplicate.variables }).then(() => {
-    return { ...newEnvironment, variables: environmentToDuplicate.variables };
+
+  const updates = {
+    variables: environmentToDuplicate.variables,
+    ...(environmentToDuplicate.variablesOrder !== undefined && {
+      variablesOrder: environmentToDuplicate.variablesOrder,
+    }),
+  };
+
+  return updateEnvironmentInDB(ownerId, newEnvironment.id, updates).then(() => {
+    return {
+      ...newEnvironment,
+      ...updates,
+    };
   });
 };
 

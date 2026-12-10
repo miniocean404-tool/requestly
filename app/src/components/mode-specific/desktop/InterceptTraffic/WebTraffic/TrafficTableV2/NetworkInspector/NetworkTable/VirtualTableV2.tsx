@@ -1,5 +1,5 @@
 import { Table } from "@devtools-ds/table";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu } from "../ContextMenu";
 import { ITEM_SIZE } from ".";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -7,21 +7,32 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import "./virtualTableV2.css";
 import { Button } from "antd";
 import { ArrowDownOutlined } from "@ant-design/icons";
+import { RQNetworkLog } from "../../../TrafficExporter/harLogs/types";
 
 interface Props {
   logs: any;
   header: React.ReactNode;
   renderLogRow: any;
-  selectedRowData: any;
+  selectedRowData: RQNetworkLog | null;
   onReplayRequest: () => void;
 }
 
 const VirtualTableV2: React.FC<Props> = ({ logs = [], header, renderLogRow, selectedRowData, onReplayRequest }) => {
-  const [selected, setSelected] = useState(null);
-  const [lastKnownBottomIndex, setLastKnownBottomIndex] = useState(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [lastKnownBottomIndex, setLastKnownBottomIndex] = useState<number | null>(null);
   const [isScrollToBottomEnabled, setIsScrollToBottomEnabled] = useState(true);
+  const [headerHeight, setHeaderHeight] = useState(0);
   const mounted = useRef(false);
-  const parentRef = useRef(null);
+  const parentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const thead = parentRef.current?.querySelector("thead");
+    if (!thead) return;
+    setHeaderHeight(thead.offsetHeight);
+    const observer = new ResizeObserver(() => setHeaderHeight(thead.offsetHeight));
+    observer.observe(thead);
+    return () => observer.disconnect();
+  }, []);
 
   // https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollHeight#determine_if_an_element_has_been_totally_scrolled
   const isListAtBottom = useCallback(() => {
@@ -45,6 +56,7 @@ const VirtualTableV2: React.FC<Props> = ({ logs = [], header, renderLogRow, sele
     count: mounted.current ? logs.length : 100,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ITEM_SIZE,
+    scrollMargin: headerHeight,
     onChange: (virtualizer) => {
       requestAnimationFrame(() => {
         const isScrollToBottomEnabled = isListAtBottom();
@@ -60,19 +72,25 @@ const VirtualTableV2: React.FC<Props> = ({ logs = [], header, renderLogRow, sele
 
   // https://github.com/bvaughn/react-window/issues/60#issuecomment-781540658
   const items = rowVirtualizer.getVirtualItems();
-  const paddingTop = items.length > 0 ? items[0].start : 0;
-  const paddingBottom = items.length > 0 ? rowVirtualizer.getTotalSize() - items[items.length - 1].end : 0;
+  const paddingTop = items.length > 0 ? items[0].start - headerHeight : 0;
+  const paddingBottom =
+    items.length > 0 ? headerHeight + rowVirtualizer.getTotalSize() - items[items.length - 1].end : 0;
 
   const scrollToBottom = useCallback(() => {
-    if (logs.length > 0) rowVirtualizer.scrollToIndex(logs.length - 1, { align: "start" });
-    // rowVirtualizer.scrollToOffset(rowVirtualizer.getTotalSize(), { align: "start" });
-  }, [logs.length, rowVirtualizer]);
+    const scrollElem = parentRef.current;
+    if (scrollElem && logs.length > 0) {
+      scrollElem.scrollTop = scrollElem.scrollHeight;
+    }
+  }, [logs.length]);
+
+  const scrollToBottomRef = useRef(scrollToBottom);
+  scrollToBottomRef.current = scrollToBottom;
 
   useEffect(() => {
     if (isScrollToBottomEnabled) {
-      scrollToBottom();
+      scrollToBottomRef.current();
     }
-  }, [scrollToBottom, isScrollToBottomEnabled]);
+  }, [isScrollToBottomEnabled, logs.length]);
 
   const newLogsButton = useMemo(() => {
     if (isScrollToBottomEnabled) {
@@ -129,7 +147,7 @@ const VirtualTableV2: React.FC<Props> = ({ logs = [], header, renderLogRow, sele
               "--virtualPaddingBottom": paddingBottom + "px",
             } as React.CSSProperties
           }
-          selected={selected}
+          selected={selected ?? undefined}
           onSelected={(id: string) => {
             setSelected(id);
             setIsScrollToBottomEnabled(false); // Disable autoscroll when row is selected
@@ -137,7 +155,7 @@ const VirtualTableV2: React.FC<Props> = ({ logs = [], header, renderLogRow, sele
           onContextMenu={(e: any) => setSelected(e.target?.parentElement.id)}
         >
           {header}
-          <ContextMenu log={selectedRowData} onReplayRequest={onReplayRequest}>
+          <ContextMenu log={selectedRowData ?? ({} as RQNetworkLog)} onReplayRequest={onReplayRequest}>
             <Table.Body id="vtbody">
               {/* Hack to fix alternate colors flickering due to virtualization*/}
               {items[0]?.index % 2 === 0 ? null : <tr></tr>}

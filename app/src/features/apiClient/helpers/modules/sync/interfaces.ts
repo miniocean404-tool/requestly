@@ -1,8 +1,9 @@
 import { EnvironmentData, EnvironmentMap, EnvironmentVariables, VariableScope } from "backend/environment/types";
 import { CollectionVariableMap, RQAPI } from "features/apiClient/types";
 import { ErroredRecord, FileType } from "./local/services/types";
-
-export type ResultPromise<T> = Promise<{ success: true; data: T } | { success: false; data: null; message: string }>;
+import { ResponsePromise } from "backend/types";
+import { SavedRunConfig } from "features/apiClient/slices/runConfig/types";
+import { RunResult, SavedRunResult } from "features/apiClient/slices/common/runResults";
 
 export interface EnvironmentInterface<Meta extends Record<string, any>> {
   meta: Meta;
@@ -22,7 +23,7 @@ export interface EnvironmentInterface<Meta extends Record<string, any>> {
   deleteEnvironment(envId: string): Promise<{ success: boolean; message?: string }>;
   updateEnvironment(
     environmentId: string,
-    updates: Partial<Pick<EnvironmentData, "name" | "variables">>
+    updates: Partial<Pick<EnvironmentData, "name" | "variables" | "variablesOrder">>
   ): Promise<void>;
   duplicateEnvironment(environmentId: string, allEnvironments: EnvironmentMap): Promise<EnvironmentData>;
   getGlobalEnvironmentId(): string;
@@ -32,11 +33,16 @@ export interface EnvironmentInterface<Meta extends Record<string, any>> {
 export interface ApiClientRecordsInterface<Meta extends Record<string, any>> {
   meta: Meta;
   getAllRecords(): RQAPI.RecordsPromise;
+  getAllExamples(
+    recordIds: string[]
+  ): Promise<{ success: boolean; data: { examples: RQAPI.ExampleApiRecord[]; failedRecordIds?: string[] } }>;
   getRecord(recordId: string): RQAPI.ApiClientRecordPromise;
-  createRecord(record: Partial<RQAPI.ApiRecord>): RQAPI.ApiClientRecordPromise;
+  createRecord(record: Partial<RQAPI.ApiClientRecord>): RQAPI.ApiClientRecordPromise;
   createCollection(record: Partial<RQAPI.CollectionRecord>): RQAPI.ApiClientRecordPromise;
   createRecordWithId(record: Partial<RQAPI.ApiClientRecord>, id: string): RQAPI.ApiClientRecordPromise;
+  createExampleRequest(parentRequestId: string, example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise;
   updateRecord(record: Partial<Omit<RQAPI.ApiClientRecord, "id">>, id: string): RQAPI.ApiClientRecordPromise;
+  updateExampleRequest(example: RQAPI.ExampleApiRecord): RQAPI.ApiClientRecordPromise;
   deleteRecords(recordIds: string[]): Promise<{ success: boolean; message?: string }>;
   deleteCollections(ids: string[]): Promise<{ success: boolean; data: unknown; message?: string }>;
   setCollectionVariables(
@@ -50,9 +56,7 @@ export interface ApiClientRecordsInterface<Meta extends Record<string, any>> {
     id: string,
     description: string
   ): Promise<{ success: boolean; data: string; message?: string }>;
-  updateCollectionAuthData(
-    collection: RQAPI.CollectionRecord
-  ): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }>;
+  updateCollectionAuthData(collection: RQAPI.CollectionRecord): RQAPI.ApiClientRecordPromise;
 
   getRecordsForForceRefresh(): RQAPI.RecordsPromise | Promise<void>;
   writeToRawFile(
@@ -60,11 +64,8 @@ export interface ApiClientRecordsInterface<Meta extends Record<string, any>> {
     record: any,
     fileType: FileType
   ): Promise<{ success: boolean; data: unknown; message?: string }>;
-  getRawFileData(id: string): Promise<{ success: boolean; data: unknown; message?: string }>;
-  createCollectionFromImport(
-    collection: RQAPI.CollectionRecord,
-    id: string
-  ): Promise<{ success: boolean; data: RQAPI.ApiClientRecord; message?: string }>;
+  getRawFileData(id: string): Promise<{ success: boolean; data: string | null; message?: string }>;
+  createCollectionFromImport(collection: RQAPI.CollectionRecord, id: string): RQAPI.ApiClientRecordPromise;
   generateCollectionId(name: string, parentId?: string): string;
   generateApiRecordId(parentId?: string): string;
   batchWriteApiEntities(
@@ -72,6 +73,14 @@ export interface ApiClientRecordsInterface<Meta extends Record<string, any>> {
     entities: Partial<RQAPI.ApiClientRecord>[],
     writeFunction: (entity: RQAPI.ApiClientRecord) => Promise<unknown>
   ): Promise<{ success: boolean; message?: string }>;
+  batchWriteApiRecords(records: RQAPI.ApiRecord[]): Promise<RQAPI.ApiRecord[]>;
+  batchCreateCollectionRunDetails(
+    details: {
+      collectionId: RQAPI.CollectionRecord["id"];
+      runConfigs?: Record<string, SavedRunConfig>;
+      runResults?: RunResult[];
+    }[]
+  ): RQAPI.RecordsPromise;
   duplicateApiEntities(entities: Partial<RQAPI.ApiClientRecord>[]): Promise<RQAPI.ApiClientRecord[]>;
   moveAPIEntities(entities: Partial<RQAPI.ApiClientRecord>[], newParentId: string): Promise<RQAPI.ApiClientRecord[]>;
   batchCreateRecordsWithExistingId(records: RQAPI.ApiClientRecord[]): RQAPI.RecordsPromise;
@@ -80,17 +89,32 @@ export interface ApiClientRecordsInterface<Meta extends Record<string, any>> {
   getRunConfig(
     collectionId: RQAPI.ApiClientRecord["collectionId"],
     runConfigId: RQAPI.RunConfig["id"]
-  ): ResultPromise<RQAPI.RunConfig>;
+  ): ResponsePromise<SavedRunConfig>;
 
   upsertRunConfig(
     collectionId: RQAPI.ApiClientRecord["collectionId"],
-    runConfig: Partial<RQAPI.RunConfig>
-  ): ResultPromise<RQAPI.RunConfig | Partial<RQAPI.RunConfig>>;
+    runConfig: SavedRunConfig
+  ): ResponsePromise<SavedRunConfig>;
+
+  getRunResults(collectionId: RQAPI.ApiClientRecord["collectionId"]): ResponsePromise<RunResult[]>;
+  addRunResult(
+    collectionId: RQAPI.ApiClientRecord["collectionId"],
+    runResult: RunResult
+  ): ResponsePromise<SavedRunResult>;
+  deleteExamples(exampleRecords: RQAPI.ExampleApiRecord[]): Promise<{ success: boolean; message?: string }>;
+}
+
+export enum RepoType {
+  CLOUD = "cloud",
+  LOCAL = "local",
+  LOCALSTORE = "localstore",
 }
 
 export interface ApiClientRepositoryInterface {
+  readonly repoType: RepoType;
   environmentVariablesRepository: EnvironmentInterface<Record<string, any>>;
   apiClientRecordsRepository: ApiClientRecordsInterface<Record<string, any>>;
+  validateConnection(): Promise<{ isValid: boolean }>;
 }
 
 export type ApiClientCloudMeta = {

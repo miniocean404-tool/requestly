@@ -10,6 +10,16 @@ export const graphQLEntryToHttpEntryAdapter = (entry: RQAPI.GraphQLApiEntry): RQ
   const httpRequest = graphQLRequestToHttpRequestAdapter(entry.request);
   const httpResponse = graphQLResponseToHttpResponseAdapter(entry.response);
 
+  const headersSet = new Set(httpRequest.headers.map((header) => header.key.toLowerCase()));
+  if (!headersSet.has("content-type")) {
+    httpRequest.headers.push({
+      key: "Content-Type",
+      value: "application/json",
+      id: httpRequest.headers.length + 1,
+      isEnabled: true,
+    });
+  }
+
   return {
     ...entry,
     request: httpRequest,
@@ -126,7 +136,7 @@ export const graphQLResponseToHttpResponseAdapter = (response: RQAPI.GraphQLResp
   };
 };
 
-export const extractOperationNames = (operationString: string): string[] => {
+export const extractOperationNames = (operationString: string = ""): string[] => {
   if (!operationString || typeof operationString !== "string") {
     return [];
   }

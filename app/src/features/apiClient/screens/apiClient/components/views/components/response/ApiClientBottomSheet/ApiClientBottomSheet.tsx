@@ -5,9 +5,9 @@ import { getContentTypeFromResponseHeaders } from "features/apiClient/screens/ap
 import ResponseBody from "../ResponseBody/ResponseBody";
 import { BottomSheet } from "componentsV2/BottomSheet";
 import StatusLine from "../StatusLine";
-import { Tag } from "antd";
+import { TabsProps, Tag } from "antd";
 import { TestsView } from "../TestsView/TestsView";
-import { TestResult, TestStatus } from "features/apiClient/helpers/modules/scriptsV2/worker/script-internals/types";
+import { TestStatus } from "features/apiClient/helpers/modules/scriptsV2/worker/script-internals/types";
 import { ApiClientErrorPanel } from "../../errors/ApiClientErrorPanel/ApiClientErrorPanel";
 import { ApiClientLoader } from "../LoadingPlaceholder/ApiClientLoader";
 import { EmptyResponsePlaceholder } from "../EmptyResponsePlaceholder/EmptyResponsePlaceholder";
@@ -16,10 +16,16 @@ import { RequestError } from "../../errors/RequestError";
 import { ApiClientWarningPanel } from "../../errors/ApiClientWarningPanel/ApiClientWarningPanel";
 import "./apiclientBottomSheet.scss";
 import { ApiClientLargeFileLoader } from "../../../../clientView/components/response/LargeFileLoadingPlaceholder";
+import { BottomSheetTabLabel } from "componentsV2/BottomSheet/components/BottomSheetLayout/components/BottomSheetTabLabel/BottomSheetTabLabel";
+import { BufferedGraphQLRecordEntity, BufferedHttpRecordEntity } from "features/apiClient/slices/entities";
+import { useApiClientSelector } from "features/apiClient/slices/hooks/base.hooks";
+import { hasTests } from "features/apiClient/helpers/testGeneration/buildPostResponseTests";
 
 interface Props {
-  response: RQAPI.Response;
-  testResults: TestResult[];
+  entity: BufferedHttpRecordEntity | BufferedGraphQLRecordEntity;
+  onGenerateTests?: () => void;
+  isDraftMode: boolean;
+  isGeneratingTests?: boolean;
   isLoading: boolean;
   isLongRequest?: boolean;
   isFailed: boolean;
@@ -28,8 +34,8 @@ interface Props {
   handleTestResultRefresh: () => Promise<void>;
   executeRequest: () => Promise<void>;
   onDismissError: () => void;
-  error?: RQAPI.ExecutionError;
-  warning?: RQAPI.ExecutionWarning;
+  error: RQAPI.ExecutionError | null;
+  warning: RQAPI.ExecutionWarning | null;
 }
 
 const BOTTOM_SHEET_TAB_KEYS = {
@@ -39,8 +45,10 @@ const BOTTOM_SHEET_TAB_KEYS = {
 };
 
 export const ApiClientBottomSheet: React.FC<Props> = ({
-  response,
-  testResults,
+  entity,
+  isDraftMode,
+  onGenerateTests,
+  isGeneratingTests = false,
   isLoading,
   isFailed,
   isLongRequest,
@@ -52,8 +60,17 @@ export const ApiClientBottomSheet: React.FC<Props> = ({
   executeRequest,
   onDismissError,
 }) => {
+  const response = useApiClientSelector((s) => entity.getResponse(s));
+  const postResponseScript = useApiClientSelector((s) => entity.getPostResponseScript(s));
+  const testResults = useApiClientSelector((s) => entity.getTestResults(s));
+  const isExample = useApiClientSelector((s) => entity.getType(s) === RQAPI.RecordType.EXAMPLE_API);
+
+  const canGenerateTests = useMemo(() => {
+    return !hasTests(postResponseScript);
+  }, [postResponseScript]);
+
   const contentTypeHeader = useMemo(() => {
-    return response?.headers ? getContentTypeFromResponseHeaders(response.headers) : "";
+    return response?.headers ? getContentTypeFromResponseHeaders(response.headers) ?? "" : "";
   }, [response?.headers]);
 
   const testResultsStats = useMemo(() => {
@@ -61,32 +78,65 @@ export const ApiClientBottomSheet: React.FC<Props> = ({
 
     const passedTestsCount = testResults.filter((testResult) => testResult.status === TestStatus.PASSED).length;
 
+    const isAnyTestFailed = testResults.some((testResult) => testResult.status === "failed");
+
     return (
-      <Tag className={`count test-results-stats ${passedTestsCount === testResults.length ? "passed" : "failed"}`}>
-        ({passedTestsCount} / {testResults.length})
+      <Tag className={`count test-results-stats ${isAnyTestFailed ? "failed" : "passed"}`}>
+        {passedTestsCount} / {testResults.length}
       </Tag>
     );
   }, [testResults]);
 
   const bottomSheetTabItems = useMemo(() => {
-    const baseTabItems = [
+    const baseTabItems: TabsProps["items"] = [
       {
         key: BOTTOM_SHEET_TAB_KEYS.RESPONSE,
-        label: "Body",
+        label: (
+          <BottomSheetTabLabel label="Body">
+            <span className="bottom-sheet-tab">
+              <span>Body</span>
+            </span>
+          </BottomSheetTabLabel>
+        ),
         children: <ResponseBody responseText={response?.body} contentTypeHeader={contentTypeHeader} />,
       },
       {
         key: BOTTOM_SHEET_TAB_KEYS.HEADERS,
         label: (
-          <>Headers {response?.headers?.length ? <Tag className="count">{response?.headers?.length}</Tag> : null}</>
+          <BottomSheetTabLabel label="Headers">
+            <span className="bottom-sheet-tab">
+              <span>
+                Headers {response?.headers?.length ? <Tag className="count">{response?.headers?.length}</Tag> : null}
+              </span>
+            </span>
+          </BottomSheetTabLabel>
         ),
         children: <ResponseHeaders headers={response?.headers} />,
       },
-      {
-        key: BOTTOM_SHEET_TAB_KEYS.TEST_RESULTS,
-        label: <>Tests {testResultsStats}</>,
-        children: <TestsView testResults={testResults} handleTestResultRefresh={handleTestResultRefresh} />,
-      },
+      ...(!isExample
+        ? [
+            {
+              key: BOTTOM_SHEET_TAB_KEYS.TEST_RESULTS,
+              label: (
+                <BottomSheetTabLabel label="Test results">
+                  <span className="bottom-sheet-tab">
+                    <span>Tests {testResultsStats}</span>
+                  </span>
+                </BottomSheetTabLabel>
+              ),
+
+              children: (
+                <TestsView
+                  testResults={testResults}
+                  handleTestResultRefresh={handleTestResultRefresh}
+                  onGenerateTests={onGenerateTests}
+                  isGeneratingTests={isGeneratingTests}
+                  canGenerateTests={canGenerateTests}
+                />
+              ),
+            },
+          ]
+        : []),
     ];
 
     if (isLongRequest) {
@@ -155,6 +205,10 @@ export const ApiClientBottomSheet: React.FC<Props> = ({
     executeRequest,
     onDismissError,
     isFailed,
+    canGenerateTests,
+    isGeneratingTests,
+    onGenerateTests,
+    isExample,
   ]);
 
   return (
@@ -166,7 +220,9 @@ export const ApiClientBottomSheet: React.FC<Props> = ({
       <div className="api-client-sheet-panel">
         <BottomSheet
           items={bottomSheetTabItems}
-          tabBarExtraContent={!isLoading && <StatusLine response={response} />}
+          tabBarExtraContent={
+            !isLoading && <StatusLine isDraftMode={isDraftMode} response={response} entity={entity} />
+          }
         />
       </div>
     </div>

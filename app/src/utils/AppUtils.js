@@ -57,3 +57,14 @@ export const getAppFlavour = () => {
 
   return GLOBAL_CONSTANTS.APP_FLAVOURS.REQUESTLY;
 };
+
+export const isSetappBuild = () => {
+  return isDesktopMode() && !!window.RQ?.DESKTOP?.IS_SETAPP_BUILD;
+};
+
+export const getDesktopFlavour = () => {
+  if (isSetappBuild()) {
+    return GLOBAL_CONSTANTS.DESKTOP_FLAVOURS.SETAPP;
+  }
+  return null;
+};

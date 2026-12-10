@@ -1,7 +1,8 @@
 import { RootState } from "store/types";
 import { workspacesEntityAdapter } from "./slice";
 import { ReducerKeys } from "store/constants";
-import { Workspace } from "features/workspaces/types";
+import { Workspace, WorkspaceType } from "features/workspaces/types";
+import { captureException } from "@sentry/react";
 
 const sliceRootState = (state: RootState) => state[ReducerKeys.WORKSPACE];
 
@@ -10,22 +11,27 @@ const workspacesEntitySelectors = workspacesEntityAdapter.getSelectors(
 );
 
 export const getWorkspaceById = (id?: Workspace["id"]) => (state: RootState) =>
-  workspacesEntitySelectors.selectById(state, id);
+  workspacesEntitySelectors.selectById(state, id as string);
 
 export const getAllWorkspaces = (state: RootState) => workspacesEntitySelectors.selectAll(state);
 
-export const getActiveWorkspaceId = (state: RootState) => getActiveWorkspaceIds(state)?.[0];
+export const getNonLocalWorkspaces = (state: RootState) => {
+  const all = getAllWorkspaces(state) as Workspace[];
+  return all.filter((w) => w.workspaceType !== WorkspaceType.LOCAL);
+};
+
+export const getActiveWorkspaceId = (state: RootState) => getActiveWorkspaceIds(state)?.[0]; // TODO@nafeesn: it should ideally return null when [] array is there
 
 export const getActiveWorkspaceIds = (state: RootState) => {
   return sliceRootState(state).activeWorkspaceIds;
 };
 
-const dummyPersonalWorkspace = {
+export const dummyPersonalWorkspace: Workspace = {
   id: null,
   name: "Private Workspace",
-  membersCount: null,
-  workspaceType: "PERSONAL",
-} as Workspace;
+  membersCount: 1,
+  workspaceType: WorkspaceType.PERSONAL,
+};
 
 export const getActiveWorkspace = (state: RootState) => {
   const activeWorkspaceId = getActiveWorkspaceId(state);
@@ -35,7 +41,15 @@ export const getActiveWorkspace = (state: RootState) => {
     return dummyPersonalWorkspace;
   }
 
-  return getWorkspaceById(activeWorkspaceId)(state);
+  const activeWorkspace = getWorkspaceById(activeWorkspaceId)(state);
+
+  if (!activeWorkspace) {
+    captureException(new Error("Active workspace not found"), {
+      extra: { activeWorkspaceId, activeWorkspace },
+    });
+  }
+
+  return activeWorkspace ?? dummyPersonalWorkspace;
 };
 
 /**

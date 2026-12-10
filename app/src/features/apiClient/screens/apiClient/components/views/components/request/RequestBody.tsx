@@ -1,10 +1,8 @@
 import { Radio, Select } from "antd";
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { RQAPI, RequestContentType } from "../../../../../../types";
 import { FormBody } from "./renderers/form-body-renderer";
 import { RawBody } from "./renderers/raw-body-renderer";
-import { RequestBodyContext, RequestBodyStateManager } from "./request-body-state-manager";
-import { RequestBodyProps } from "./request-body-types";
 import "./requestBody.scss";
 import { MultipartFormBodyRenderer } from "./renderers/multipart-form-body-renderer";
 import { useSelector } from "react-redux";
@@ -13,6 +11,8 @@ import { isFeatureCompatible } from "utils/CompatibilityUtils";
 import FEATURES from "config/constants/sub/features";
 import { useFeatureIsOn } from "@growthbook/growthbook-react";
 import MultipartFormRedirectScreen from "../../../clientView/components/MultipartFormRedirectScreen";
+import { BufferedHttpRecordEntity } from "features/apiClient/slices/entities";
+import { useApiClientSelector } from "features/apiClient/slices/hooks/base.hooks";
 
 function parseSingleModeBody(params: {
   contentType: RequestContentType;
@@ -55,28 +55,91 @@ function parseSingleModeBody(params: {
   }
 }
 
-const RequestBody: React.FC<RequestBodyProps> = (props) => {
-  const { contentType, recordId, setRequestEntry, setContentType } = props;
+type GetBodyReturnType<T extends RequestContentType> = T extends RequestContentType.FORM
+  ? RQAPI.RequestFormBody
+  : T extends RequestContentType.MULTIPART_FORM
+  ? RQAPI.MultipartFormBody
+  :
+      | RQAPI.RequestJsonBody
+      | RQAPI.RequestRawBody
+      | RQAPI.RequestHtmlBody
+      | RQAPI.RequestJavascriptBody
+      | RQAPI.RequestXmlBody;
+
+function getBodyFromBodyContainer<T extends RequestContentType>(
+  contentType: T,
+  bodyContainer: RQAPI.RequestBodyContainer
+): GetBodyReturnType<T> {
+  switch (contentType) {
+    case RequestContentType.FORM:
+      return (bodyContainer.form || []) as GetBodyReturnType<T>;
+    case RequestContentType.MULTIPART_FORM:
+      return (bodyContainer.multipartForm || []) as GetBodyReturnType<T>;
+    case RequestContentType.JSON:
+    case RequestContentType.RAW:
+    case RequestContentType.HTML:
+    case RequestContentType.JAVASCRIPT:
+    case RequestContentType.XML:
+    default:
+      return (bodyContainer.text || "") as GetBodyReturnType<T>;
+  }
+}
+
+type RequestBodyProps = {
+  entity: BufferedHttpRecordEntity;
+};
+
+const RequestBody: React.FC<RequestBodyProps> = React.memo((props) => {
+  const { entity } = props;
+  const recordId = entity.meta.referenceId;
+  const contentType = useApiClientSelector((s) => entity.getContentType(s));
+  const body = useApiClientSelector((s) => entity.getBody(s));
   const appMode = useSelector(getAppMode);
   const isFileBodyEnabled = useFeatureIsOn("api_client_file_body_support");
 
-  const requestBodyStateManager = useMemo(
-    () =>
-      new RequestBodyStateManager(
-        props.mode === "multiple"
-          ? props.bodyContainer
-          : parseSingleModeBody({
-              contentType,
-              body: props.body,
-            })
-      ),
-    [contentType, props]
+  const [bodyContainer, setBodyContainer] = useState<RQAPI.RequestBodyContainer>({
+    text: "",
+    form: [],
+    multipartForm: [],
+  });
+
+  useEffect(() => {
+    if (!contentType) {
+      return;
+    }
+    if (body === undefined || body === null) {
+      setBodyContainer({
+        text: "",
+        form: [],
+        multipartForm: [],
+      });
+      return;
+    }
+    // Initializing the component level states based on the props
+    setBodyContainer((prev) => ({ ...prev, ...parseSingleModeBody({ contentType: contentType, body: body }) }));
+  }, [contentType, body, setBodyContainer]);
+
+  const handleContentChange = useCallback(
+    (_contentType: RequestContentType, body: RQAPI.RequestBody) => {
+      entity.setContentType(_contentType);
+      entity.setBody(body);
+    },
+    [entity]
+  );
+
+  const handleContentTypeChange = useCallback(
+    (contentType: RequestContentType) => {
+      handleContentChange(contentType, getBodyFromBodyContainer(contentType, bodyContainer));
+    },
+    [bodyContainer, handleContentChange]
   );
 
   const requestBodyOptions = useMemo(() => {
     return (
       <div className="api-request-body-options">
-        {contentType === RequestContentType.RAW || contentType === RequestContentType.JSON ? (
+        {contentType === RequestContentType.RAW ||
+        contentType === RequestContentType.JSON ||
+        contentType === RequestContentType.XML ? (
           <Select
             popupClassName="api-request-body-options-list"
             className="api-request-body-options-select"
@@ -84,14 +147,15 @@ const RequestBody: React.FC<RequestBodyProps> = (props) => {
             options={[
               { value: RequestContentType.RAW, label: "Text" },
               { value: RequestContentType.JSON, label: "JSON" },
+              { value: RequestContentType.XML, label: "XML" },
             ]}
-            onChange={(value) => setContentType(value)}
+            onChange={(value) => handleContentTypeChange(value)}
             size="small"
           />
         ) : null}
       </div>
     );
-  }, [contentType, setContentType]);
+  }, [contentType, handleContentTypeChange]);
 
   const bodyEditor = useMemo(() => {
     switch (contentType) {
@@ -102,19 +166,32 @@ const RequestBody: React.FC<RequestBodyProps> = (props) => {
       case RequestContentType.XML:
         return (
           <RawBody
+            handleContentChange={handleContentChange}
             contentType={contentType}
             recordId={recordId}
-            setRequestEntry={setRequestEntry}
             editorOptions={requestBodyOptions}
+            body={getBodyFromBodyContainer(contentType, bodyContainer)}
           />
         );
 
       case RequestContentType.FORM:
-        return <FormBody recordId={recordId} setRequestEntry={setRequestEntry} />;
+        return (
+          <FormBody
+            handleContentChange={handleContentChange}
+            recordId={recordId}
+            contentType={contentType}
+            body={getBodyFromBodyContainer(contentType, bodyContainer)}
+          />
+        );
 
       case RequestContentType.MULTIPART_FORM:
         return appMode === "DESKTOP" ? (
-          <MultipartFormBodyRenderer recordId={recordId} setRequestEntry={setRequestEntry} />
+          <MultipartFormBodyRenderer
+            handleContentChange={handleContentChange}
+            recordId={recordId}
+            contentType={contentType}
+            body={getBodyFromBodyContainer(contentType, bodyContainer)}
+          />
         ) : (
           <MultipartFormRedirectScreen />
         );
@@ -122,7 +199,7 @@ const RequestBody: React.FC<RequestBodyProps> = (props) => {
       default:
         return null;
     }
-  }, [contentType, recordId, setRequestEntry, requestBodyOptions, appMode]);
+  }, [contentType, recordId, requestBodyOptions, appMode, bodyContainer, handleContentChange]);
 
   /*
   In select, label is used is 'Text' & RequestContentType.RAW is used as value since we have RAW, JSON, Form as types,
@@ -132,10 +209,14 @@ const RequestBody: React.FC<RequestBodyProps> = (props) => {
     <div className="api-request-body-container">
       <div className="api-request-body-radio-btns">
         <Radio.Group
-          onChange={(e) => setContentType(e.target.value === "text" ? RequestContentType.RAW : e.target.value)}
+          onChange={(e) => handleContentTypeChange(e.target.value === "text" ? RequestContentType.RAW : e.target.value)}
           defaultValue={RequestContentType.RAW}
           value={
-            contentType === RequestContentType.RAW || contentType === RequestContentType.JSON ? "text" : contentType
+            contentType === RequestContentType.RAW ||
+            contentType === RequestContentType.JSON ||
+            contentType === RequestContentType.XML
+              ? "text"
+              : contentType
           }
         >
           <Radio value="text">Raw</Radio>
@@ -149,10 +230,10 @@ const RequestBody: React.FC<RequestBodyProps> = (props) => {
         {contentType === RequestContentType.FORM || contentType === RequestContentType.MULTIPART_FORM
           ? requestBodyOptions
           : null}
-        <RequestBodyContext.Provider value={{ requestBodyStateManager }}>{bodyEditor}</RequestBodyContext.Provider>
+        {bodyEditor}
       </div>
     </div>
   );
-};
+});
 
 export default RequestBody;

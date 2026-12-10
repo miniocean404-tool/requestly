@@ -5,14 +5,15 @@ import {
   Collection,
   EnvironmentEntity,
   ErroredRecord,
-  FileSystemResult,
   FileType,
+  FileSystemResult,
 } from "features/apiClient/helpers/modules/sync/local/services/types";
 import BackgroundServiceAdapter, { rpc, rpcWithRetry } from "./DesktopBackgroundService";
 import { EnvironmentData, EnvironmentVariables } from "backend/environment/types";
 import { RQAPI } from "features/apiClient/types";
 import { FsAccessError } from "features/apiClient/errors/FsError/FsAccessError/FsAccessError";
 import { ErrorCode } from "errors/types";
+import { Mutex, MutexInterface, withTimeout } from "async-mutex";
 
 const LOCAL_SYNC_BUILDER_NAMESPACE = "local_sync_builder";
 
@@ -23,7 +24,7 @@ function FsErrorHandler(_target: any, _key: string, descriptor: PropertyDescript
     try {
       const result = await originalMethod.apply(this, args);
       if (result.type === "error") {
-        if (result.error.code === ErrorCode.PERMISSION_DENIED) {
+        if (result.error.code === ErrorCode.PermissionDenied) {
           const message = result.error.message || "Permission denied for requested action";
           throw FsAccessError.from(message, result.error.path);
         }
@@ -31,7 +32,7 @@ function FsErrorHandler(_target: any, _key: string, descriptor: PropertyDescript
       }
       return result;
     } catch (error) {
-      if (error.code === "EACCESS" || error.code === ErrorCode.PERMISSION_DENIED) {
+      if (error.code === "EACCESS" || error.code === ErrorCode.PermissionDenied) {
         const message = error.message || "Permission denied for requested action";
         throw FsAccessError.from(message, error.meta);
       }
@@ -61,13 +62,13 @@ export class FsManagerServiceAdapter extends BackgroundServiceAdapter {
   }
 
   @FsErrorHandler
-  async createRecord(record: API["data"], collectionId?: string) {
+  async createRecord(record: API["data"], collectionId?: RQAPI.CollectionRecord["collectionId"]) {
     return this.invokeProcedureInBG("createRecord", record, collectionId) as Promise<FileSystemResult<API>>;
   }
 
   @FsErrorHandler
-  async createRecordWithId(record: API["data"], id: string) {
-    return this.invokeProcedureInBG("createRecordWithId", record, id) as Promise<FileSystemResult<API>>;
+  async createRecordWithId(record: API["data"], id: string, collectionId: RQAPI.CollectionRecord["collectionId"]) {
+    return this.invokeProcedureInBG("createRecordWithId", record, id, collectionId) as Promise<FileSystemResult<API>>;
   }
 
   @FsErrorHandler
@@ -91,7 +92,7 @@ export class FsManagerServiceAdapter extends BackgroundServiceAdapter {
   }
 
   @FsErrorHandler
-  async createCollection(name: string, collectionId?: string) {
+  async createCollection(name: string, collectionId?: RQAPI.CollectionRecord["collectionId"]) {
     return this.invokeProcedureInBG("createCollection", name, collectionId) as Promise<FileSystemResult<Collection>>;
   }
 
@@ -153,7 +154,7 @@ export class FsManagerServiceAdapter extends BackgroundServiceAdapter {
 
   @FsErrorHandler
   async getRawFileData(id: string) {
-    return this.invokeProcedureInBG("getRawFileData", id) as Promise<FileSystemResult<unknown>>;
+    return this.invokeProcedureInBG("getRawFileData", id) as Promise<FileSystemResult<string>>;
   }
 
   @FsErrorHandler
@@ -178,41 +179,80 @@ export class FsManagerServiceAdapter extends BackgroundServiceAdapter {
 
 class FsManagerServiceAdapterProvider {
   private cache = new Map<string, FsManagerServiceAdapter>();
+  private lockMap = new Map<string, MutexInterface>();
   constructor() {
     console.log("provider created");
   }
 
-  async get(rootPath: string) {
-    if (this.cache.has(rootPath)) {
+  async get(rootPath: string): Promise<FsManagerServiceAdapter> {
+    let lock = this.lockMap.get(rootPath);
+    if (!lock) {
+      lock = withTimeout(new Mutex(), 40 * 1000);
+      this.lockMap.set(rootPath, lock);
+    }
+    await lock.acquire();
+
+    const fsManagerServiceAdapter = this.cache.get(rootPath);
+
+    if (fsManagerServiceAdapter) {
       console.log("got provider from cache");
-      return this.cache.get(rootPath);
+      lock.release();
+      return fsManagerServiceAdapter;
     }
     try {
-      console.log("calling build", Date.now());
+      // console.log(`calling build for rootPath=${rootPath}`, Date.now());
       await buildFsManager(rootPath);
-      console.log("received build", Date.now());
+      // console.log(`received build for rootPath=${rootPath}`, Date.now());
       const service = new FsManagerServiceAdapter(rootPath);
       this.cache.set(rootPath, service);
       return service;
     } catch (e) {
       const isAccessIssue = (arg: any) => typeof arg === "string" && arg.includes("EACCES:");
-      console.error("build error", e);
+      // console.error(`build error for rootPath=${rootPath}`, e);
       if (isAccessIssue(e) || isAccessIssue(e.message)) {
         throw new FsAccessError(e.message || e, rootPath);
       }
       throw e;
+    } finally {
+      lock.release();
     }
   }
 }
 
 export const fsManagerServiceAdapterProvider = new FsManagerServiceAdapterProvider();
+
+/**
+ * Builds the file system manager for a workspace.
+ *
+ * DEBUG RESOLUTION: RPC timeout and retry caused duplicate build() calls
+ *
+ * THE ISSUE:
+ * When adding workspaces in multiview, build() RPC had 1s timeout with retries enabled.
+ * For some workspaces, build takes > 1s on desktop side, causing:
+ * 1. Web app: build() RPC sent to desktop
+ * 2. Desktop: first build arrives, exposes channels over rpc (takes some time, response not yet sent)
+ * 3. Web app: 1s timeout hits, considers build failed, triggers RETRY
+ * 4. Desktop: retry arrives, again exposes channels over rpc
+ * 5. Subsequent operations (updateRecord, createRecord) talks to file system.
+ * 6. File conflicts: one succeeds, other fails with ENOENT
+ * 7. User sees "File not found" errors when saving/updating API records
+ *
+ * DEBUG PROCESS:
+ * Console logs showed duplicate RPC calls for same workspace:
+ *   RPC {method: 'build', args: ['/Users/srbh/Documents/uio']}
+ *   RPC {method: 'build', args: ['/Users/srbh/Documents/uio']} // DUPLICATE!
+ * Traced through IPC layer to find timeout was too aggressive for build operation.
+ *
+ * FIX:
+ * - timeout: 20s → Some workspaces need time to build ie to expose channels over rpc (previous 1s was too aggressive)
+ */
 export function buildFsManager(rootPath: string) {
   return rpcWithRetry(
     {
       namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
       method: "build",
       retryCount: 10,
-      timeout: 1000,
+      timeout: 1000 * 20,
     },
     rootPath
   ) as Promise<void>;
@@ -239,6 +279,15 @@ export function createWorkspaceFolder(name: string, path: string) {
     path
   ) as Promise<FileSystemResult<{ id: string; name: string; path: string }>>;
 }
+
+export function createDefaultWorkspace() {
+  return rpc({
+    namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
+    method: "createDefaultWorkspace",
+    timeout: 80000,
+  }) as Promise<FileSystemResult<{ id: string; name: string; path: string }>>;
+}
+
 export function getAllWorkspaces() {
   return rpcWithRetry({
     namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
@@ -246,4 +295,41 @@ export function getAllWorkspaces() {
     retryCount: 10,
     timeout: 1000,
   }) as Promise<FileSystemResult<{ id: string; name: string; path: string }[]>>;
+}
+
+export function openExistingLocalWorkspace(workspacePath: string) {
+  return rpc(
+    {
+      namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
+      method: "openExistingLocalWorkspace",
+      timeout: 10000,
+    },
+    workspacePath
+  ) as Promise<FileSystemResult<{ id: string; name: string; path: string }>>;
+}
+
+export function checkIsWorkspacePathAvailable(path: string) {
+  return rpc(
+    {
+      namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
+      method: "checkIsWorkspacePathAvailable",
+      timeout: 10000,
+    },
+    path
+  ) as Promise<boolean>;
+}
+
+export function removeWorkspace(
+  workspaceId: string,
+  opts: { deleteDirectory?: boolean } = {}
+): Promise<FileSystemResult<void>> {
+  return rpc(
+    {
+      namespace: LOCAL_SYNC_BUILDER_NAMESPACE,
+      method: "removeWorkspace",
+      timeout: 10000,
+    },
+    workspaceId,
+    opts
+  ) as Promise<FileSystemResult<void>>;
 }
